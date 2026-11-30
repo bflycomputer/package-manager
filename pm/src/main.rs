@@ -1,14 +1,24 @@
+use std::collections::HashMap;
 use std::error::Error;
 use std::io;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
 
+use image::{imageops, DynamicImage};
 use libpm::{App as Package, Catalog, InstallOutcome};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::{prelude::*, widgets::*, DefaultTerminal};
+use ratatui_image::picker::{Picker, ProtocolType};
+use ratatui_image::protocol::Protocol;
+use ratatui_image::{FilterType, Image, Resize};
 
 const RESULT_LIMIT: usize = 5;
+const ROW_HEIGHT: u16 = 2;
+
+fn icon_side(cell_height: u16) -> u16 {
+    cell_height.saturating_add(cell_height / 4)
+}
 
 struct Model {
     manager: Option<Catalog>,
@@ -19,6 +29,8 @@ struct Model {
     error: Option<String>,
     confirmation: Option<Package>,
     chosen: Option<Package>,
+    picker: Option<Picker>,
+    icons: HashMap<String, Protocol>,
 }
 
 impl Model {
@@ -38,6 +50,46 @@ impl Model {
             error: None,
             confirmation: None,
             chosen: None,
+            picker: None,
+            icons: HashMap::new(),
+        }
+    }
+
+    fn icon_size(&self) -> Size {
+        self.picker.as_ref().map_or(Size::ZERO, |picker| {
+            let font = picker.font_size();
+            Size::new(icon_side(font.height).div_ceil(font.width), ROW_HEIGHT)
+        })
+    }
+
+    fn load_icons(&mut self) {
+        let size = self.icon_size();
+        let Some(picker) = &self.picker else {
+            return;
+        };
+        let font = picker.font_size();
+        let side = u32::from(icon_side(font.height));
+        let width = u32::from(size.width) * u32::from(font.width);
+        let height = u32::from(size.height) * u32::from(font.height);
+
+        for package in &self.hits {
+            let (Some(hash), Some(path)) = (&package.icon, package.icon_path()) else {
+                continue;
+            };
+            if self.icons.contains_key(hash) {
+                continue;
+            }
+            let Ok(image) = image::open(path) else {
+                continue;
+            };
+            let scaled = image.resize(side, side, FilterType::Lanczos3);
+            let mut canvas = DynamicImage::new_rgba8(width, height);
+            let x = (width - scaled.width()) / 2;
+            let y = (height - scaled.height()) / 2;
+            imageops::overlay(&mut canvas, &scaled, x.into(), y.into());
+            if let Ok(icon) = picker.new_protocol(canvas, size, Resize::Fit(None)) {
+                self.icons.insert(hash.clone(), icon);
+            }
         }
     }
 
@@ -51,6 +103,7 @@ impl Model {
                 self.hits = hits;
                 self.selected = 0;
                 self.error = None;
+                self.load_icons();
             }
             Err(error) => {
                 self.hits.clear();
@@ -60,6 +113,10 @@ impl Model {
     }
 
     fn run(&mut self, terminal: &mut DefaultTerminal) -> io::Result<()> {
+        self.picker = Picker::from_query_stdio()
+            .ok()
+            .filter(|picker| picker.protocol_type() != ProtocolType::Halfblocks);
+
         loop {
             if let Ok(manager) = self.manager_rx.try_recv() {
                 self.manager = Some(manager.map_err(io::Error::other)?);
@@ -139,27 +196,46 @@ impl Model {
             search_area,
         );
 
+        let icon_size = self.icon_size();
+        let indent = match icon_size.width {
+            0 => String::new(),
+            width => " ".repeat(width as usize + 1),
+        };
+        let results = Block::bordered().title("Packages");
+        let rows = results.inner(results_area);
         let items = self.hits.iter().enumerate().map(|(index, package)| {
-            let selected = index == self.selected;
-            ListItem::new(vec![
-                Line::from(vec![
-                    Span::styled(if selected { "› " } else { "  " }, Color::Cyan),
-                    Span::styled(
-                        package.name.clone(),
-                        if selected {
-                            Style::new().cyan().bold()
-                        } else {
-                            Style::new().bold()
-                        },
-                    ),
-                ]),
-                Line::styled(format!("  {}", package.description), Color::Gray),
-            ])
+            let marker = if index == self.selected { "▎" } else { " " };
+            let item = ListItem::new(vec![
+                Line::styled(
+                    format!("{marker} {indent}{}", package.name),
+                    Style::new().bold(),
+                ),
+                Line::from(format!("{marker} {indent}{}", package.description)),
+            ]);
+            if index == self.selected {
+                item.style(
+                    Style::new()
+                        .bg(Color::Rgb(44, 44, 44))
+                        .fg(Color::Rgb(232, 228, 210)),
+                )
+            } else {
+                item
+            }
         });
-        frame.render_widget(
-            List::new(items).block(Block::bordered().title("Packages")),
-            results_area,
-        );
+        frame.render_widget(List::new(items).block(results), results_area);
+
+        for (index, package) in self.hits.iter().enumerate() {
+            let area = Rect::new(
+                rows.x + 2,
+                rows.y + index as u16 * ROW_HEIGHT,
+                icon_size.width,
+                icon_size.height,
+            );
+            let icon = package.icon.as_ref().and_then(|hash| self.icons.get(hash));
+            if let Some(icon) = icon.filter(|_| rows.intersection(area) == area) {
+                frame.render_widget(Image::new(icon), area);
+            }
+        }
 
         let status = if let Some(error) = &self.error {
             Line::styled(error.clone(), Color::Red)

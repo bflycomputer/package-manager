@@ -5,5 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+image = { version = "0.25", default-features = false, features = ["webp"] }
 libpm = { path = "../libpm" }
 ratatui = "0.30.2"
+ratatui-image = { version = "11.1.0", default-features = false, features = ["crossterm"] }
