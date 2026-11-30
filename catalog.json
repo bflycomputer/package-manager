@@ -5075,8 +5075,8 @@
     "name": "Heroic",
     "description": "Play Epic, GOG and Amazon Games",
     "package_source": {
-      "manager": "aur",
-      "package": "heroic-games-launcher-bin"
+      "manager": "pacman",
+      "package": "heroic-games-launcher"
     },
     "traffic": 107422,
     "icon": "ac1080e6b464a6b9"
@@ -10476,7 +10476,7 @@
     "name": "Betterbird",
     "description": "A better version of Thunderbird",
     "package_source": {
-      "manager": "aur",
+      "manager": "pacman",
       "package": "betterbird-bin"
     },
     "traffic": 9850,
@@ -29701,7 +29701,7 @@
     "name": "ONLYOFFICE Desktop Editors",
     "description": "Office productivity suite",
     "package_source": {
-      "manager": "aur",
+      "manager": "pacman",
       "package": "onlyoffice-bin"
     },
     "traffic": 79849,
@@ -34067,8 +34067,8 @@
     "name": "ChatGPT",
     "description": "Chat with OpenAI's AI assistant",
     "package_source": {
-      "manager": "aur",
-      "package": "chatgpt-desktop"
+      "manager": "pacman",
+      "package": "chatgpt-desktop-bin"
     },
     "traffic": 10000,
     "icon": "7b75482e3d2c7ba9"
@@ -34100,7 +34100,7 @@
     "name": "downgrade",
     "description": "Downgrade packages to a version in your cache or the Arch Linux Archive",
     "package_source": {
-      "manager": "aur",
+      "manager": "pacman",
       "package": "downgrade"
     },
     "traffic": 0,
@@ -34121,7 +34121,7 @@
     "name": "Google Antigravity 2.0",
     "description": "Orchestrate multiple autonomous agents working in parallel",
     "package_source": {
-      "manager": "aur",
+      "manager": "pacman",
       "package": "antigravity"
     },
     "traffic": 10000,
@@ -34198,7 +34198,7 @@
     "name": "Octopi",
     "description": "Install and update packages with a graphical Pacman front-end",
     "package_source": {
-      "manager": "aur",
+      "manager": "pacman",
       "package": "octopi"
     },
     "traffic": 0,
@@ -34231,7 +34231,7 @@
     "name": "paru",
     "description": "Search, build and install packages from the AUR",
     "package_source": {
-      "manager": "aur",
+      "manager": "pacman",
       "package": "paru"
     },
     "traffic": 0
@@ -34284,8 +34284,8 @@
     "name": "Shelly",
     "description": "Install and manage Arch Linux packages",
     "package_source": {
-      "manager": "aur",
-      "package": "shelly-bin"
+      "manager": "pacman",
+      "package": "shelly"
     },
     "traffic": 0,
     "icon": "14c8af9f8d85d43f"
@@ -34316,7 +34316,7 @@
     "name": "Ventoy",
     "description": "Create bootable USB drives from ISO files",
     "package_source": {
-      "manager": "aur",
+      "manager": "pacman",
       "package": "ventoy-bin"
     },
     "traffic": 0,
@@ -34327,8 +34327,8 @@
     "name": "yay",
     "description": "Pacman wrapper and AUR helper for installing packages",
     "package_source": {
-      "manager": "aur",
-      "package": "yay-bin"
+      "manager": "pacman",
+      "package": "yay"
     },
     "traffic": 0,
     "icon": "2f40168ca61b8052"
@@ -45215,7 +45215,7 @@
     "name": "Google Antigravity CLI",
     "description": "Run the Antigravity coding agent (agy) in your terminal",
     "package_source": {
-      "manager": "aur",
+      "manager": "pacman",
       "package": "antigravity-cli"
     },
     "traffic": 10700,
