@@ -305,12 +305,17 @@ impl Model {
         frame.render_widget(List::new(items).block(results), results_area);
 
         for (index, package) in self.hits.iter().enumerate() {
-            let area = Rect::new(
-                rows.x + 2,
-                rows.y + index as u16 * ROW_HEIGHT,
-                icon_size.width,
-                icon_size.height,
+            let y = rows.y + index as u16 * ROW_HEIGHT;
+            let source = Span::styled(
+                package.package_source.manager.as_str(),
+                Style::new().fg(Color::DarkGray).not_bold(),
             );
+            frame.render_widget(
+                Line::from(source).right_aligned(),
+                Rect::new(rows.x, y, rows.width.saturating_sub(1), 1).intersection(rows),
+            );
+
+            let area = Rect::new(rows.x + 2, y, icon_size.width, icon_size.height);
             let icon = self.icons.get(package.icon.as_deref().unwrap_or_default());
             if let Some(icon) = icon.filter(|_| rows.intersection(area) == area) {
                 frame.render_widget(Image::new(icon), area);
