@@ -6,7 +6,7 @@ use std::thread;
 use std::time::Duration;
 
 use image::{imageops, DynamicImage};
-use libpm::{App as Package, Catalog, InstallOutcome};
+use libpm::{App as Package, Catalog, InstallOutcome, Installed};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::{prelude::*, widgets::*, DefaultTerminal};
 use ratatui_image::picker::{Picker, ProtocolType};
@@ -20,9 +20,27 @@ fn icon_side(cell_height: u16) -> u16 {
     cell_height.saturating_add(cell_height / 4)
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Tab {
+    Install,
+    Uninstall,
+}
+
+impl Tab {
+    fn verb(self) -> &'static str {
+        match self {
+            Tab::Install => "Install",
+            Tab::Uninstall => "Uninstall",
+        }
+    }
+}
+
 struct Model {
     manager: Option<Catalog>,
     manager_rx: Receiver<Result<Catalog, String>>,
+    installed: Option<Installed>,
+    installed_rx: Option<Receiver<Result<Installed, String>>>,
+    tab: Tab,
     query: String,
     hits: Vec<Package>,
     selected: usize,
@@ -44,6 +62,9 @@ impl Model {
         Self {
             manager: None,
             manager_rx,
+            installed: None,
+            installed_rx: None,
+            tab: Tab::Install,
             query,
             hits: Vec::new(),
             selected: 0,
@@ -93,12 +114,49 @@ impl Model {
         }
     }
 
+    fn loading(&self) -> bool {
+        match self.tab {
+            Tab::Install => self.manager.is_none(),
+            Tab::Uninstall => self.installed.is_none(),
+        }
+    }
+
+    fn switch_tab(&mut self) {
+        self.tab = match self.tab {
+            Tab::Install => Tab::Uninstall,
+            Tab::Uninstall => Tab::Install,
+        };
+        if self.tab == Tab::Uninstall {
+            self.installed_rx.get_or_insert_with(|| {
+                let (installed_tx, installed_rx) = mpsc::channel();
+                thread::spawn(move || {
+                    let installed = Installed::load().map_err(|error| format!("{error:#}"));
+                    let _ = installed_tx.send(installed);
+                });
+                installed_rx
+            });
+        }
+        self.search();
+    }
+
     fn search(&mut self) {
-        let Some(manager) = self.manager.as_ref() else {
+        let hits = match self.tab {
+            Tab::Install => self
+                .manager
+                .as_ref()
+                .map(|catalog| catalog.search(&self.query, RESULT_LIMIT)),
+            Tab::Uninstall => self
+                .installed
+                .as_ref()
+                .map(|installed| installed.search(&self.query, RESULT_LIMIT)),
+        };
+        let Some(hits) = hits else {
+            self.hits.clear();
+            self.error = None;
             return;
         };
 
-        match manager.search(&self.query, RESULT_LIMIT) {
+        match hits {
             Ok(hits) => {
                 self.hits = hits;
                 self.selected = 0;
@@ -122,10 +180,16 @@ impl Model {
                 self.manager = Some(manager.map_err(io::Error::other)?);
                 self.search();
             }
+            if let Some(Ok(installed)) = self.installed_rx.as_ref().map(Receiver::try_recv) {
+                self.installed = Some(installed.map_err(io::Error::other)?);
+                self.search();
+            }
 
             terminal.draw(|frame| self.render(frame))?;
 
-            if self.manager.is_none() && !event::poll(Duration::from_millis(16))? {
+            if (self.manager.is_none() || self.loading())
+                && !event::poll(Duration::from_millis(16))?
+            {
                 continue;
             }
 
@@ -162,6 +226,7 @@ impl Model {
             KeyCode::Down => {
                 self.selected = (self.selected + 1).min(self.hits.len().saturating_sub(1));
             }
+            KeyCode::Tab => self.switch_tab(),
             KeyCode::Enter => self.confirmation = self.hits.get(self.selected).cloned(),
             KeyCode::Backspace => {
                 if self.query.pop().is_some() {
@@ -191,17 +256,32 @@ impl Model {
             Constraint::Length(1),
         ]));
 
-        frame.render_widget(
-            Paragraph::new(format!("{}▌", self.query)).block(Block::bordered().title("Search")),
-            search_area,
-        );
+        let tabs = Line::from_iter([Tab::Install, Tab::Uninstall].map(|tab| {
+            let style = if tab == self.tab {
+                Style::new().bold().reversed()
+            } else {
+                Style::new().fg(Color::DarkGray)
+            };
+            Span::styled(format!(" {} ", tab.verb()), style)
+        }));
+        let search = Block::bordered().title("Search");
+        let [input_area, tabs_area] = search.inner(search_area).layout(&Layout::horizontal([
+            Constraint::Fill(1),
+            Constraint::Length(tabs.width() as u16),
+        ]));
+        frame.render_widget(search, search_area);
+        frame.render_widget(Paragraph::new(format!("{}▌", self.query)), input_area);
+        frame.render_widget(tabs, tabs_area);
 
         let icon_size = self.icon_size();
         let indent = match icon_size.width {
             0 => String::new(),
             width => " ".repeat(width as usize + 1),
         };
-        let results = Block::bordered().title("Packages");
+        let results = Block::bordered().title(match self.tab {
+            Tab::Install => "Packages",
+            Tab::Uninstall => "Installed",
+        });
         let rows = results.inner(results_area);
         let items = self.hits.iter().enumerate().map(|(index, package)| {
             let marker = if index == self.selected { "▎" } else { " " };
@@ -239,12 +319,18 @@ impl Model {
 
         let status = if let Some(error) = &self.error {
             Line::styled(error.clone(), Color::Red)
-        } else if self.manager.is_none() {
-            Line::styled("Loading package catalog…", Color::DarkGray)
+        } else if self.loading() {
+            Line::styled("Loading packages…", Color::DarkGray)
         } else if self.hits.is_empty() {
             Line::styled("No packages found", Color::DarkGray)
         } else {
-            Line::styled("↑/↓ select  •  Enter install  •  Esc quit", Color::DarkGray)
+            Line::styled(
+                format!(
+                    "↑/↓ select  •  Tab switch  •  Enter {}  •  Esc quit",
+                    self.tab.verb().to_lowercase()
+                ),
+                Color::DarkGray,
+            )
         };
         frame.render_widget(status, status_area);
 
@@ -253,7 +339,7 @@ impl Model {
                 .area()
                 .centered(Constraint::Percentage(70), Constraint::Length(5));
             let dialog = Paragraph::new(vec![
-                Line::from(format!("Install {}?", package.name)),
+                Line::from(format!("{} {}?", self.tab.verb(), package.name)),
                 Line::from(""),
                 Line::from("Enter/y confirm  •  Esc/n cancel"),
             ])
@@ -282,15 +368,23 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut model = Model::new(query);
     ratatui::run(|terminal| model.run(terminal))?;
 
-    if let (Some(package), Some(manager)) = (model.chosen, model.manager) {
-        println!("Installing {}…", package.name);
+    match (model.chosen, model.tab, model.manager, model.installed) {
+        (Some(package), Tab::Install, Some(manager), _) => {
+            println!("Installing {}…", package.name);
 
-        match manager.install(package.id)? {
-            InstallOutcome::Installed => println!("Installed {}.", package.name),
-            InstallOutcome::AlreadyInstalled => {
-                println!("{} is already installed.", package.name);
+            match manager.install(package.id)? {
+                InstallOutcome::Installed => println!("Installed {}.", package.name),
+                InstallOutcome::AlreadyInstalled => {
+                    println!("{} is already installed.", package.name);
+                }
             }
         }
+        (Some(package), Tab::Uninstall, _, Some(installed)) => {
+            println!("Uninstalling {}…", package.name);
+            installed.uninstall(&package.package_source)?;
+            println!("Uninstalled {}.", package.name);
+        }
+        _ => {}
     }
 
     Ok(())
