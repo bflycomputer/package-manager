@@ -15,6 +15,7 @@ use ratatui_image::{FilterType, Image, Resize};
 
 const RESULT_LIMIT: usize = 5;
 const ROW_HEIGHT: u16 = 2;
+const NO_ICON: &[u8] = include_bytes!("../../launcher-extension/assets/no-icon.webp");
 
 fn icon_side(cell_height: u16) -> u16 {
     cell_height.saturating_add(cell_height / 4)
@@ -94,13 +95,12 @@ impl Model {
         let height = u32::from(size.height) * u32::from(font.height);
 
         for package in &self.hits {
-            let (Some(hash), Some(path)) = (&package.icon, package.icon_path()) else {
-                continue;
-            };
-            if self.icons.contains_key(hash) {
+            let hash = package.icon.clone().unwrap_or_default();
+            if self.icons.contains_key(&hash) {
                 continue;
             }
-            let Ok(image) = image::open(path) else {
+            let image = package.icon_path().and_then(|path| image::open(path).ok());
+            let Some(image) = image.or_else(|| image::load_from_memory(NO_ICON).ok()) else {
                 continue;
             };
             let scaled = image.resize(side, side, FilterType::Lanczos3);
@@ -109,7 +109,7 @@ impl Model {
             let y = (height - scaled.height()) / 2;
             imageops::overlay(&mut canvas, &scaled, x.into(), y.into());
             if let Ok(icon) = picker.new_protocol(canvas, size, Resize::Fit(None)) {
-                self.icons.insert(hash.clone(), icon);
+                self.icons.insert(hash, icon);
             }
         }
     }
@@ -311,7 +311,7 @@ impl Model {
                 icon_size.width,
                 icon_size.height,
             );
-            let icon = package.icon.as_ref().and_then(|hash| self.icons.get(hash));
+            let icon = self.icons.get(package.icon.as_deref().unwrap_or_default());
             if let Some(icon) = icon.filter(|_| rows.intersection(area) == area) {
                 frame.render_widget(Image::new(icon), area);
             }
