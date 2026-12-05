@@ -1,9 +1,9 @@
-use libpm::PackageManager;
+use libpm::Catalog;
 
 #[test]
 fn install_rejects_an_unknown_app_id() {
-    let manager = PackageManager::init().expect("package manager should initialize");
-    let error = manager
+    let catalog = Catalog::load().expect("catalog should load");
+    let error = catalog
         .install(u64::MAX)
         .expect_err("an unknown app ID must not reach a package manager");
 
