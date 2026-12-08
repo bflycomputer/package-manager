@@ -25,6 +25,14 @@
       "icon": "trash.svg",
       "mode": "view",
       "keywords": ["packages", "software", "remove"]
+    },
+    {
+      "name": "update",
+      "title": "Update Pond",
+      "description": "Update the system and installed apps.",
+      "icon": "pond.svg",
+      "mode": "no-view",
+      "keywords": ["upgrade", "packages", "software"]
     }
   ],
   "scripts": {
