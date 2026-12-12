@@ -9,6 +9,8 @@ use crate::InstallOutcome;
 
 const NIXPKGS: &str = "nixpkgs";
 const EXPERIMENTAL_FEATURES: &str = "nix-command flakes";
+// libcurl 8.24.0 can hang when Nix resumes an HTTP/2 download (curl/curl#24411).
+const DOWNLOAD_OPTIONS: [&str; 3] = ["--option", "http2", "false"];
 const GPU: &str = include_str!("../../gpu.nix");
 const GPU_LINK: &str = "/var/lib/pond/gpu";
 
@@ -17,6 +19,7 @@ pub(crate) fn install(package: &str) -> Result<InstallOutcome> {
     let output = Command::new("nix")
         .arg("--extra-experimental-features")
         .arg(EXPERIMENTAL_FEATURES)
+        .args(DOWNLOAD_OPTIONS)
         .args(["profile", "add", "--impure"])
         .arg(&installable)
         .env("NIXPKGS_ALLOW_UNFREE", "1")
@@ -41,6 +44,7 @@ pub(crate) fn update() -> Result<()> {
     let status = Command::new("nix")
         .arg("--extra-experimental-features")
         .arg(EXPERIMENTAL_FEATURES)
+        .args(DOWNLOAD_OPTIONS)
         .args(["profile", "upgrade", "--all", "--impure"])
         .env("NIXPKGS_ALLOW_UNFREE", "1")
         .stdin(Stdio::null())
@@ -104,6 +108,7 @@ pub(crate) fn update_gpu() -> Result<()> {
         .args(["pm-root", "nix"])
         .arg("--extra-experimental-features")
         .arg(EXPERIMENTAL_FEATURES)
+        .args(DOWNLOAD_OPTIONS)
         .args(["build", "--impure", "--expr", GPU, "--out-link", GPU_LINK])
         .stdin(Stdio::null());
     if let Ok(library) = fs::read_link("/usr/lib/libnvidia-ml.so.1") {
