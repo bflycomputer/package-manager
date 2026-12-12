@@ -1,4 +1,5 @@
 {
+  name ? "pond-nix-gpu",
   version ? null,
 }:
 
@@ -28,7 +29,7 @@ let
       };
 in
 pkgs.buildEnv {
-  name = "pond-nix-gpu";
+  inherit name;
   paths = [
     pkgs.mesa
     pkgs.libglvnd

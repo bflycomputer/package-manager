@@ -1,5 +1,6 @@
 use std::{
     fs,
+    path::Path,
     process::{Command, Stdio},
 };
 
@@ -102,7 +103,27 @@ fn profile(arguments: &[&str]) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 
+fn gpu_is_current(link: &Path, name: &str) -> bool {
+    link.canonicalize()
+        .is_ok_and(|bundle| bundle.to_string_lossy().ends_with(&format!("-{name}")))
+}
+
 pub(crate) fn update_gpu() -> Result<()> {
+    let library = fs::read_link("/usr/lib/libnvidia-ml.so.1").ok();
+    let version = library
+        .as_deref()
+        .map(|library| {
+            library
+                .to_str()
+                .and_then(|name| name.strip_prefix("libnvidia-ml.so."))
+                .context("reading the NVIDIA driver version")
+        })
+        .transpose()?;
+    let name = format!("pond-nix-gpu-{}", version.unwrap_or("mesa"));
+    if gpu_is_current(Path::new(GPU_LINK), &name) {
+        return Ok(());
+    }
+
     let mut build = Command::new("pkexec");
     build
         .args(["pm-root", "nix"])
@@ -110,12 +131,9 @@ pub(crate) fn update_gpu() -> Result<()> {
         .arg(EXPERIMENTAL_FEATURES)
         .args(DOWNLOAD_OPTIONS)
         .args(["build", "--impure", "--expr", GPU, "--out-link", GPU_LINK])
+        .args(["--argstr", "name", &name])
         .stdin(Stdio::null());
-    if let Ok(library) = fs::read_link("/usr/lib/libnvidia-ml.so.1") {
-        let version = library
-            .to_str()
-            .and_then(|name| name.strip_prefix("libnvidia-ml.so."))
-            .context("reading the NVIDIA driver version")?;
+    if let Some(version) = version {
         build.args(["--argstr", "version", version]);
     }
     let status = build
