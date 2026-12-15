@@ -34068,7 +34068,7 @@
     "description": "Chat with OpenAI's AI assistant",
     "package_source": {
       "manager": "pacman",
-      "package": "chatgpt-desktop-bin"
+      "package": "chatgpt-desktop"
     },
     "traffic": 10000,
     "icon": "7b75482e3d2c7ba9"
