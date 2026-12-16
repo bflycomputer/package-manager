@@ -15,7 +15,7 @@
     "name": "LM Studio",
     "description": "Run AI models, locally and privately",
     "package_source": {
-      "manager": "aur",
+      "manager": "vaur",
       "package": "lmstudio-bin"
     },
     "traffic": 14715,
@@ -1852,7 +1852,7 @@
     "name": "AnyDesk",
     "description": "Connect to a computer remotely",
     "package_source": {
-      "manager": "aur",
+      "manager": "vaur",
       "package": "anydesk-bin"
     },
     "traffic": 18216,
@@ -4987,7 +4987,7 @@
     "name": "Google Chrome",
     "description": "The browser built to be yours",
     "package_source": {
-      "manager": "aur",
+      "manager": "vaur",
       "package": "google-chrome"
     },
     "traffic": 189702,
@@ -6461,7 +6461,7 @@
     "name": "1Password",
     "description": "Password manager and secure wallet",
     "package_source": {
-      "manager": "aur",
+      "manager": "vaur",
       "package": "1password"
     },
     "traffic": 50226,
@@ -7110,7 +7110,7 @@
     "name": "RustDesk",
     "description": "Secure remote desktop access",
     "package_source": {
-      "manager": "aur",
+      "manager": "vaur",
       "package": "rustdesk-bin"
     },
     "traffic": 31113,
@@ -8166,7 +8166,7 @@
     "name": "Visual Studio Code",
     "description": "Code editing. Redefined.",
     "package_source": {
-      "manager": "aur",
+      "manager": "vaur",
       "package": "visual-studio-code-bin"
     },
     "traffic": 61021,
@@ -18847,7 +18847,7 @@
     "name": "WiVRn server",
     "description": "Play your PC VR games on a standalone headset",
     "package_source": {
-      "manager": "aur",
+      "manager": "vaur",
       "package": "wivrn-server"
     },
     "traffic": 5054,
@@ -34035,7 +34035,7 @@
     "name": "Arch-Update",
     "description": "Update notifier and applier with helpful pre and post update tasks",
     "package_source": {
-      "manager": "aur",
+      "manager": "vaur",
       "package": "arch-update"
     },
     "traffic": 0,
@@ -34046,7 +34046,7 @@
     "name": "aur-sync-vote",
     "description": "Sync your AUR votes with the packages you have installed",
     "package_source": {
-      "manager": "aur",
+      "manager": "vaur",
       "package": "aur-sync-vote"
     },
     "traffic": 0
@@ -34056,7 +34056,7 @@
     "name": "AyuGram",
     "description": "Telegram client with extensive customization and Ghost mode",
     "package_source": {
-      "manager": "aur",
+      "manager": "vaur",
       "package": "ayugram-desktop"
     },
     "traffic": 0,
@@ -34078,7 +34078,7 @@
     "name": "Claude Desktop Extra",
     "description": "Chat with Claude, with Computer Use, custom themes and multiple profiles",
     "package_source": {
-      "manager": "aur",
+      "manager": "vaur",
       "package": "claude-desktop-extra"
     },
     "traffic": 0,
@@ -34111,7 +34111,7 @@
     "name": "GE-Proton",
     "description": "Custom build of Proton with extra patches for running Windows games",
     "package_source": {
-      "manager": "aur",
+      "manager": "vaur",
       "package": "proton-ge-custom-bin"
     },
     "traffic": 15000
@@ -34143,7 +34143,7 @@
     "name": "Jellium Desktop",
     "description": "Watch your Jellyfin media library",
     "package_source": {
-      "manager": "aur",
+      "manager": "vaur",
       "package": "jellium-desktop-git"
     },
     "traffic": 15000,
@@ -34154,7 +34154,7 @@
     "name": "JetBrains Toolbox",
     "description": "Manage all your JetBrains projects and tools",
     "package_source": {
-      "manager": "aur",
+      "manager": "vaur",
       "package": "jetbrains-toolbox"
     },
     "traffic": 0,
@@ -34165,7 +34165,7 @@
     "name": "Monado",
     "description": "Open source OpenXR runtime for VR headsets",
     "package_source": {
-      "manager": "aur",
+      "manager": "vaur",
       "package": "monado"
     },
     "traffic": 0,
@@ -34209,7 +34209,7 @@
     "name": "OneDrive Client for Linux",
     "description": "Sync your Microsoft OneDrive files",
     "package_source": {
-      "manager": "aur",
+      "manager": "vaur",
       "package": "onedrive-abraunegg"
     },
     "traffic": 0,
@@ -34220,7 +34220,7 @@
     "name": "OpenSSL 1.1",
     "description": "Toolkit for Secure Sockets Layer and Transport Layer Security",
     "package_source": {
-      "manager": "aur",
+      "manager": "vaur",
       "package": "openssl-1.1"
     },
     "traffic": 0,
@@ -34241,7 +34241,7 @@
     "name": "Pi",
     "description": "AI coding agent for the terminal",
     "package_source": {
-      "manager": "aur",
+      "manager": "vaur",
       "package": "pi-bin"
     },
     "traffic": 0,
@@ -34252,7 +34252,7 @@
     "name": "Proton Drive CLI",
     "description": "Access your Proton Drive files from the command line",
     "package_source": {
-      "manager": "aur",
+      "manager": "vaur",
       "package": "proton-drive-cli-bin"
     },
     "traffic": 0,
@@ -34263,7 +34263,7 @@
     "name": "qt6ct",
     "description": "Configure the appearance of Qt 6 applications",
     "package_source": {
-      "manager": "aur",
+      "manager": "vaur",
       "package": "qt6ct-kde"
     },
     "traffic": 0
@@ -34273,7 +34273,7 @@
     "name": "r2modman",
     "description": "Install and manage mods for Thunderstore games",
     "package_source": {
-      "manager": "aur",
+      "manager": "vaur",
       "package": "r2modman-bin"
     },
     "traffic": 0,
@@ -34295,7 +34295,7 @@
     "name": "SpliX",
     "description": "CUPS drivers for Samsung SPL printers",
     "package_source": {
-      "manager": "aur",
+      "manager": "vaur",
       "package": "splix"
     },
     "traffic": 0,
@@ -34306,7 +34306,7 @@
     "name": "Traur",
     "description": "Trust scores for AUR packages",
     "package_source": {
-      "manager": "aur",
+      "manager": "vaur",
       "package": "traur-bin"
     },
     "traffic": 0

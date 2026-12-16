@@ -76,7 +76,7 @@ impl Catalog {
         let result = match app.package_source.manager.as_str() {
             "flatpak" => flatpak::install(&app.package_source.package, status.progress()),
             "nix" => nix::install(&app.package_source.package),
-            "pacman" | "aur" => paru::install(&app.package_source.package, status.progress()),
+            "pacman" | "vaur" => paru::install(&app.package_source.package, status.progress()),
             manager => Err(anyhow!("package manager {manager:?} is not supported")),
         };
         status.finish(&result);
@@ -98,7 +98,7 @@ impl Installed {
                 let known = catalog.iter().find(|app| {
                     let listed = &app.package_source;
                     listed.package == source.package
-                        && listed.manager.replace("aur", "pacman") == source.manager
+                        && listed.manager.replace("vaur", "pacman") == source.manager
                 });
                 App {
                     id: id as u64,
@@ -131,7 +131,7 @@ impl Installed {
         let result = match source.manager.as_str() {
             "flatpak" => flatpak::uninstall(&source.package),
             "nix" => nix::uninstall(&source.package),
-            "pacman" | "aur" => paru::uninstall(&source.package),
+            "pacman" | "vaur" => paru::uninstall(&source.package),
             manager => Err(anyhow!(
                 "uninstalling with package manager {manager:?} is not supported"
             )),

@@ -9,11 +9,15 @@ use anyhow::{bail, Context, Result};
 
 use crate::InstallOutcome;
 
+const VAUR_URL: &str = "https://vaur.butterfly.so";
+
 pub(crate) fn install(package: &str, report: impl Fn(f64)) -> Result<InstallOutcome> {
     let _lock = lock(Path::new("/var/lib/pacman"))?;
     let mut command = Command::new("paru");
     command
         .args([
+            "--aururl",
+            VAUR_URL,
             "--sudo",
             "pkexec",
             "--sudoflags",
@@ -83,6 +87,8 @@ pub(crate) fn update() -> Result<()> {
     let _lock = lock(Path::new("/var/lib/pacman"))?;
     let status = Command::new("paru")
         .args([
+            "--aururl",
+            VAUR_URL,
             "--sudo",
             "pkexec",
             "--sudoflags",
