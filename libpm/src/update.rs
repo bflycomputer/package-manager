@@ -35,7 +35,47 @@ pub fn update() -> Result<bool> {
     if !failures.is_empty() {
         bail!("{}", failures.join("\n"));
     }
-    Ok(restart_recommended().unwrap_or(false))
+    let restart = restart_recommended().unwrap_or(false);
+    if restart {
+        arm_boot_trial();
+    }
+    Ok(restart)
+}
+
+/// Arm the next boot as a trial run after a restart is recommended.
+/// Never fail the update if arming is unavailable or fails.
+fn arm_boot_trial() {
+    const POND_BOOT_BLESS: &str = "/usr/bin/pond-boot-bless";
+    const POND_GRUBENV: &str = "/boot/efi/EFI/pond/grubenv";
+
+    // BIOS systems have no EFI grubenv to arm.
+    if !Path::new("/sys/firmware/efi").exists()
+        || !Path::new(POND_BOOT_BLESS).is_file()
+        || !Path::new(POND_GRUBENV).is_file()
+    {
+        return;
+    }
+
+    match Command::new("pkexec")
+        .args(["pm-root", "pond-boot-bless", "arm-auto"])
+        .output()
+    {
+        Ok(output) if output.status.success() => {}
+        Ok(output) => {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            eprintln!(
+                "warning: could not arm next boot trial via pond-boot-bless: {}",
+                if stderr.trim().is_empty() {
+                    output.status.to_string()
+                } else {
+                    stderr.trim().to_string()
+                }
+            );
+        }
+        Err(err) => {
+            eprintln!("warning: could not run pkexec pm-root pond-boot-bless arm-auto: {err}");
+        }
+    }
 }
 
 fn restart_recommended() -> Result<bool> {

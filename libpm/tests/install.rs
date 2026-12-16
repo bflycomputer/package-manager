@@ -23,3 +23,21 @@ fn pm_root_rejects_commands_other_than_pacman_and_nix() {
 
     assert_eq!(status.code(), Some(2));
 }
+
+#[test]
+fn pm_root_only_allows_pond_boot_bless_arm_auto() {
+    for args in [
+        vec!["pond-boot-bless", "init"],
+        vec!["pond-boot-bless", "arm", "--env", "/tmp/evil"],
+        vec!["pond-boot-bless", "arm-auto", "--env", "/tmp/evil"],
+    ] {
+        let status = std::process::Command::new("sh")
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../pm-root"))
+            .args(&args)
+            .env("PKEXEC_UID", "0")
+            .status()
+            .expect("sh should start");
+
+        assert_eq!(status.code(), Some(2), "args: {:?}", args);
+    }
+}
