@@ -1,0 +1,53 @@
+name: Validate package-manager
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out package-manager
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            libflatpak-dev libglib2.0-dev pkg-config
+
+      - name: Check formatting
+        run: rustfmt --edition 2021 --check --config skip_children=true libpm/src/update.rs libpm/src/lib.rs pm/src/main.rs
+
+      - name: Run Rust tests
+        run: cargo test --locked -p libpm -p pm -p pm-extension-bridge
+
+  launcher:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: launcher-extension
+    steps:
+      - name: Check out package-manager
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install launcher dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Type-check launcher extension
+        run: npm run typecheck

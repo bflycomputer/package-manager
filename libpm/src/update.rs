@@ -2,15 +2,31 @@ use std::{fs, path::Path, process::Command, thread};
 
 use anyhow::{anyhow, bail, Context, Result};
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BootTrialStatus {
+    NotRequired,
+    Armed,
+    Skipped(String),
+    Failed(String),
+}
+
+impl Default for BootTrialStatus {
+    fn default() -> Self {
+        Self::NotRequired
+    }
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct UpdateOutcome {
     pub restart_required: bool,
+    pub restart_detection_error: Option<String>,
     pub failures: Vec<String>,
+    pub boot_trial: BootTrialStatus,
 }
 
 impl UpdateOutcome {
     pub fn ok(&self) -> bool {
-        self.failures.is_empty()
+        self.failures.is_empty() && self.restart_detection_error.is_none()
     }
 }
 
@@ -53,84 +69,295 @@ pub fn update() -> UpdateOutcome {
 fn finish_update(
     results: impl IntoIterator<Item = (&'static str, Result<()>)>,
     detect_restart: impl FnOnce() -> Result<bool>,
-    arm_trial: impl FnOnce(),
+    arm_trial: impl FnOnce() -> BootTrialStatus,
 ) -> UpdateOutcome {
     let failures: Vec<String> = results
         .into_iter()
         .filter_map(|(source, result)| Some(format!("{source} update failed: {:#}", result.err()?)))
         .collect();
-    let restart_required = match detect_restart() {
-        Ok(restart) => restart,
-        Err(error) => {
-            eprintln!("warning: could not determine whether a restart is required: {error:#}");
-            false
-        }
+    let (restart_required, restart_detection_error) = match detect_restart() {
+        Ok(restart) => (restart, None),
+        Err(error) => (false, Some(format!("{error:#}"))),
     };
-    if restart_required {
-        arm_trial();
-    }
+    let boot_trial = if restart_required {
+        arm_trial()
+    } else {
+        BootTrialStatus::NotRequired
+    };
     UpdateOutcome {
         restart_required,
+        restart_detection_error,
         failures,
+        boot_trial,
     }
 }
 
-/// Arm the next boot as a trial run after a restart is recommended.
-/// Never fail the update if arming is unavailable or fails.
-fn arm_boot_trial() {
-    const POND_BOOT_BLESS: &str = "/usr/bin/pond-boot-bless";
-    const POND_GRUBENV: &str = "/boot/efi/EFI/pond/grubenv";
+const POND_BOOT_BLESS: &str = "/usr/bin/pond-boot-bless";
+const POND_GRUBENV: &str = "/boot/efi/EFI/pond/grubenv";
+const EFI_FIRMWARE: &str = "/sys/firmware/efi";
 
-    // BIOS systems have no EFI grubenv to arm.
-    if !Path::new("/sys/firmware/efi").exists()
-        || !Path::new(POND_BOOT_BLESS).is_file()
-        || !Path::new(POND_GRUBENV).is_file()
-    {
-        return;
+/// Arm the next boot as a trial run after a restart is recommended.
+/// Never fail the update if arming is unavailable or fails, but always report
+/// whether rollback protection is active.
+fn arm_boot_trial() -> BootTrialStatus {
+    arm_boot_trial_with(
+        Path::new(EFI_FIRMWARE),
+        Path::new(POND_BOOT_BLESS),
+        Path::new(POND_GRUBENV),
+        run_arm_command,
+    )
+}
+
+fn arm_boot_trial_with(
+    efi_dir: &Path,
+    helper: &Path,
+    grubenv: &Path,
+    run: impl FnOnce() -> Result<(), String>,
+) -> BootTrialStatus {
+    if !efi_dir.exists() {
+        return BootTrialStatus::Skipped("system is not booted in UEFI mode".to_string());
+    }
+    if !helper.is_file() {
+        return BootTrialStatus::Skipped(format!("{} is not installed", helper.display()));
+    }
+    if !grubenv.is_file() {
+        return BootTrialStatus::Skipped(format!(
+            "boot environment block {} is missing",
+            grubenv.display()
+        ));
     }
 
+    match run() {
+        Ok(()) => BootTrialStatus::Armed,
+        Err(error) => BootTrialStatus::Failed(error),
+    }
+}
+
+fn run_arm_command() -> Result<(), String> {
     match Command::new("pkexec")
         .args(["pm-root", "pond-boot-bless", "arm-auto"])
         .output()
     {
-        Ok(output) if output.status.success() => {}
+        Ok(output) if output.status.success() => Ok(()),
         Ok(output) => {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            eprintln!(
-                "warning: could not arm next boot trial via pond-boot-bless: {}",
-                if stderr.trim().is_empty() {
-                    output.status.to_string()
-                } else {
-                    stderr.trim().to_string()
-                }
-            );
+            Err(if stderr.trim().is_empty() {
+                format!(
+                    "pkexec pm-root pond-boot-bless arm-auto failed ({})",
+                    output.status
+                )
+            } else {
+                format!(
+                    "pkexec pm-root pond-boot-bless arm-auto failed ({}): {}",
+                    output.status,
+                    stderr.trim()
+                )
+            })
         }
-        Err(err) => {
-            eprintln!("warning: could not run pkexec pm-root pond-boot-bless arm-auto: {err}");
+        Err(err) => Err(format!(
+            "could not run pkexec pm-root pond-boot-bless arm-auto: {err}"
+        )),
+    }
+}
+
+fn valid_kver(kver: &str) -> bool {
+    !kver.is_empty() && !kver.contains('/') && kver != "." && kver != ".."
+}
+
+fn nvidia_glcore_versions(root: &Path) -> Vec<String> {
+    let lib_dirs = [root.join("usr/lib"), root.join("usr/lib64")];
+    let mut versions = Vec::new();
+    for dir in lib_dirs {
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(_) => continue,
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if let Some(version) = name.strip_prefix("libnvidia-glcore.so.") {
+                versions.push(version.to_string());
+            }
         }
     }
+    versions.sort();
+    versions.dedup();
+    versions
+}
+
+fn nvidia_gpu_present(root: &Path) -> bool {
+    let devices = root.join("sys/bus/pci/devices");
+    let entries = match fs::read_dir(&devices) {
+        Ok(entries) => entries,
+        Err(_) => return false,
+    };
+    for entry in entries.flatten() {
+        let device = entry.path();
+        let vendor = fs::read_to_string(device.join("vendor")).unwrap_or_default();
+        if !vendor.trim().eq_ignore_ascii_case("0x10de") {
+            continue;
+        }
+        let class = fs::read_to_string(device.join("class")).unwrap_or_default();
+        if class.trim().starts_with("0x03") {
+            return true;
+        }
+    }
+    false
+}
+
+fn nvidia_module_available(root: &Path, kernel: &str) -> bool {
+    if !valid_kver(kernel) {
+        return false;
+    }
+    let module_dirs = [
+        root.join("usr/lib/modules")
+            .join(kernel)
+            .join("extramodules"),
+        root.join("usr/lib/modules")
+            .join(kernel)
+            .join("kernel/drivers/video"),
+    ];
+    for dir in module_dirs {
+        for suffix in ["ko", "ko.zst", "ko.xz", "ko.gz"] {
+            if dir.join(format!("nvidia.{suffix}")).is_file() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn nvidia_module_blacklisted(root: &Path) -> bool {
+    if let Ok(cmdline) = fs::read_to_string(root.join("proc/cmdline")) {
+        if cmdline
+            .split_whitespace()
+            .any(|arg| arg == "module_blacklist=nvidia" || arg == "modprobe.blacklist=nvidia")
+        {
+            return true;
+        }
+    }
+    for dir in [root.join("etc/modprobe.d"), root.join("usr/lib/modprobe.d")] {
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(_) => continue,
+        };
+        for entry in entries.flatten() {
+            let content = match fs::read_to_string(entry.path()) {
+                Ok(content) => content,
+                Err(_) => continue,
+            };
+            for line in content.lines() {
+                let line = line.split('#').next().unwrap_or("").trim();
+                if line == "blacklist nvidia"
+                    || line.starts_with("install nvidia /bin/false")
+                    || line.starts_with("install nvidia /bin/true")
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn nvidia_restart_required(root: &Path, kernel: &str) -> bool {
+    let installed = nvidia_glcore_versions(root);
+    let version_file = root.join("sys/module/nvidia/version");
+
+    if installed.is_empty() {
+        return version_file.exists();
+    }
+
+    if version_file.exists() {
+        return match fs::read_to_string(&version_file) {
+            Ok(version) => {
+                let version = version.trim();
+                version.is_empty() || !installed.iter().any(|installed| installed == version)
+            }
+            // If the loaded module version cannot be read, be conservative.
+            Err(_) => true,
+        };
+    }
+
+    if !nvidia_gpu_present(root)
+        || !nvidia_module_available(root, kernel)
+        || nvidia_module_blacklisted(root)
+    {
+        return false;
+    }
+    true
 }
 
 fn restart_recommended() -> Result<bool> {
     let kernel = fs::read_to_string("/proc/sys/kernel/osrelease")?;
-    if !Path::new("/usr/lib/modules")
-        .join(kernel.trim())
-        .join("vmlinuz")
-        .exists()
-    {
+    let kernel = kernel.trim();
+    if kernel.is_empty() {
+        bail!("/proc/sys/kernel/osrelease is empty");
+    }
+    restart_recommended_in(Path::new("/"), kernel)
+}
+
+fn restart_recommended_in(root: &Path, kernel: &str) -> Result<bool> {
+    if !valid_kver(kernel) {
+        bail!("invalid kernel version '{kernel}'");
+    }
+    let vmlinuz = root.join("usr/lib/modules").join(kernel).join("vmlinuz");
+    if !vmlinuz.is_file() {
         return Ok(true);
     }
-    if let Ok(nvidia) = fs::read_to_string("/sys/module/nvidia/version") {
-        if !Path::new(&format!("/usr/lib/libnvidia-glcore.so.{}", nvidia.trim())).exists() {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(nvidia_restart_required(root, kernel))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn temp_root() -> tempfile::TempDir {
+        tempfile::tempdir().expect("create temp directory")
+    }
+
+    fn write_file(path: &Path, content: &str) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+
+    fn add_vmlinuz(root: &Path, kernel: &str) {
+        write_file(
+            &root.join("usr/lib/modules").join(kernel).join("vmlinuz"),
+            "kernel",
+        );
+    }
+
+    fn add_nvidia_gpu(root: &Path) {
+        let device = root.join("sys/bus/pci/devices/0000:01:00.0");
+        write_file(&device.join("vendor"), "0x10de\n");
+        write_file(&device.join("class"), "0x030000\n");
+    }
+
+    fn add_nvidia_module(root: &Path, kernel: &str) {
+        write_file(
+            &root
+                .join("usr/lib/modules")
+                .join(kernel)
+                .join("extramodules/nvidia.ko.zst"),
+            "module",
+        );
+    }
+
+    fn add_nvidia_userspace(root: &Path, version: &str) {
+        write_file(
+            &root
+                .join("usr/lib")
+                .join(format!("libnvidia-glcore.so.{version}")),
+            "driver",
+        );
+    }
+
+    fn add_loaded_nvidia_module(root: &Path, version: &str) {
+        write_file(
+            &root.join("sys/module/nvidia/version"),
+            &format!("{version}\n"),
+        );
+    }
 
     #[test]
     fn partial_update_failure_still_arms_trial_boot() {
@@ -142,7 +369,10 @@ mod tests {
                 ("Nix", Err(anyhow!("nix failed"))),
             ],
             || Ok(true),
-            || armed = true,
+            || {
+                armed = true;
+                BootTrialStatus::Armed
+            },
         );
 
         assert!(outcome.restart_required);
@@ -155,7 +385,9 @@ mod tests {
             .failures
             .iter()
             .any(|failure| failure == "Nix update failed: nix failed"));
+        assert_eq!(outcome.boot_trial, BootTrialStatus::Armed);
         assert!(armed, "trial boot must be armed despite provider failures");
+        assert!(!outcome.ok());
     }
 
     #[test]
@@ -164,12 +396,34 @@ mod tests {
         let outcome = finish_update(
             [("Paru", Ok(())), ("Flatpak", Ok(())), ("Nix", Ok(()))],
             || Ok(false),
-            || armed = true,
+            || {
+                armed = true;
+                BootTrialStatus::Armed
+            },
         );
 
         assert!(outcome.ok());
         assert!(!outcome.restart_required);
+        assert_eq!(outcome.restart_detection_error, None);
+        assert_eq!(outcome.boot_trial, BootTrialStatus::NotRequired);
         assert!(!armed);
+    }
+
+    #[test]
+    fn restart_detection_error_with_successful_providers_is_not_ok() {
+        let outcome = finish_update(
+            [("Paru", Ok(())), ("Flatpak", Ok(())), ("Nix", Ok(()))],
+            || Err(anyhow!("cannot read kernel release")),
+            || BootTrialStatus::Armed,
+        );
+
+        assert!(!outcome.ok());
+        assert!(!outcome.restart_required);
+        assert_eq!(
+            outcome.restart_detection_error.as_deref(),
+            Some("cannot read kernel release")
+        );
+        assert_eq!(outcome.boot_trial, BootTrialStatus::NotRequired);
     }
 
     #[test]
@@ -182,14 +436,182 @@ mod tests {
                 ("Nix", Ok(())),
             ],
             || Err(anyhow!("cannot read kernel release")),
-            || armed = true,
+            || {
+                armed = true;
+                BootTrialStatus::Armed
+            },
         );
 
+        assert!(!outcome.ok());
         assert!(!outcome.restart_required);
-        assert!(!armed);
+        assert_eq!(
+            outcome.restart_detection_error.as_deref(),
+            Some("cannot read kernel release")
+        );
         assert_eq!(
             outcome.failures,
             vec!["Paru update failed: paru failed".to_string()]
         );
+        assert!(!armed);
+    }
+
+    #[test]
+    fn failed_arming_does_not_fail_successful_update() {
+        let outcome = finish_update(
+            [("Paru", Ok(())), ("Flatpak", Ok(())), ("Nix", Ok(()))],
+            || Ok(true),
+            || BootTrialStatus::Failed("pkexec denied".to_string()),
+        );
+
+        assert!(outcome.ok());
+        assert!(outcome.restart_required);
+        assert_eq!(
+            outcome.boot_trial,
+            BootTrialStatus::Failed("pkexec denied".to_string())
+        );
+    }
+
+    #[test]
+    fn skipped_arming_reports_reason() {
+        let outcome = finish_update(
+            [("Paru", Ok(())), ("Flatpak", Ok(())), ("Nix", Ok(()))],
+            || Ok(true),
+            || BootTrialStatus::Skipped("system is not booted in UEFI mode".to_string()),
+        );
+
+        assert!(outcome.restart_required);
+        assert_eq!(
+            outcome.boot_trial,
+            BootTrialStatus::Skipped("system is not booted in UEFI mode".to_string())
+        );
+    }
+
+    #[test]
+    fn arm_boot_trial_reports_missing_prerequisites() {
+        let dir = temp_root();
+        let efi = dir.path().join("efi");
+        let helper = dir.path().join("pond-boot-bless");
+        let grubenv = dir.path().join("grubenv");
+
+        assert_eq!(
+            arm_boot_trial_with(&efi, &helper, &grubenv, || Ok(())),
+            BootTrialStatus::Skipped("system is not booted in UEFI mode".to_string())
+        );
+
+        fs::create_dir(&efi).unwrap();
+        assert_eq!(
+            arm_boot_trial_with(&efi, &helper, &grubenv, || Ok(())),
+            BootTrialStatus::Skipped(format!("{} is not installed", helper.display()))
+        );
+
+        write_file(&helper, "#!/bin/sh\n");
+        assert_eq!(
+            arm_boot_trial_with(&efi, &helper, &grubenv, || Ok(())),
+            BootTrialStatus::Skipped(format!(
+                "boot environment block {} is missing",
+                grubenv.display()
+            ))
+        );
+
+        write_file(&grubenv, "env");
+        assert_eq!(
+            arm_boot_trial_with(&efi, &helper, &grubenv, || Err("pkexec failed".to_string())),
+            BootTrialStatus::Failed("pkexec failed".to_string())
+        );
+        assert_eq!(
+            arm_boot_trial_with(&efi, &helper, &grubenv, || Ok(())),
+            BootTrialStatus::Armed
+        );
+    }
+
+    #[test]
+    fn restart_recommended_detects_missing_vmlinuz() {
+        let dir = temp_root();
+        assert!(restart_recommended_in(dir.path(), "7.3.8-pond1").unwrap());
+    }
+
+    #[test]
+    fn restart_recommended_ignores_system_without_nvidia() {
+        let dir = temp_root();
+        let kernel = "7.3.8-pond1";
+        add_vmlinuz(dir.path(), kernel);
+        assert!(!restart_recommended_in(dir.path(), kernel).unwrap());
+    }
+
+    #[test]
+    fn restart_recommended_detects_nvidia_version_mismatch() {
+        let dir = temp_root();
+        let kernel = "7.3.8-pond1";
+        add_vmlinuz(dir.path(), kernel);
+        add_nvidia_userspace(dir.path(), "570.124.04");
+        add_loaded_nvidia_module(dir.path(), "565.1");
+        assert!(restart_recommended_in(dir.path(), kernel).unwrap());
+
+        add_loaded_nvidia_module(dir.path(), "570.124.04");
+        assert!(!restart_recommended_in(dir.path(), kernel).unwrap());
+    }
+
+    #[test]
+    fn restart_recommended_detects_installed_nvidia_without_loaded_module() {
+        let dir = temp_root();
+        let kernel = "7.3.8-pond1";
+        add_vmlinuz(dir.path(), kernel);
+        add_nvidia_userspace(dir.path(), "570.124.04");
+        add_nvidia_gpu(dir.path());
+        add_nvidia_module(dir.path(), kernel);
+        assert!(restart_recommended_in(dir.path(), kernel).unwrap());
+    }
+
+    #[test]
+    fn restart_recommended_ignores_intentionally_inactive_nvidia() {
+        let dir = temp_root();
+        let kernel = "7.3.8-pond1";
+        add_vmlinuz(dir.path(), kernel);
+
+        // No NVIDIA GPU present.
+        add_nvidia_userspace(dir.path(), "570.124.04");
+        add_nvidia_module(dir.path(), kernel);
+        assert!(!restart_recommended_in(dir.path(), kernel).unwrap());
+
+        // GPU present but no kernel module for the running kernel.
+        let dir2 = temp_root();
+        add_vmlinuz(dir2.path(), kernel);
+        add_nvidia_userspace(dir2.path(), "570.124.04");
+        add_nvidia_gpu(dir2.path());
+        assert!(!restart_recommended_in(dir2.path(), kernel).unwrap());
+
+        // GPU and module present, but nvidia is explicitly blacklisted.
+        add_nvidia_module(dir2.path(), kernel);
+        write_file(
+            &dir2.path().join("etc/modprobe.d/blacklist.conf"),
+            "blacklist nvidia\n",
+        );
+        assert!(!restart_recommended_in(dir2.path(), kernel).unwrap());
+    }
+
+    #[test]
+    fn restart_recommended_rejects_invalid_kernel_version() {
+        let dir = temp_root();
+        assert!(restart_recommended_in(dir.path(), "../bad").is_err());
+    }
+
+    #[test]
+    fn restart_recommended_detects_loaded_module_without_userspace() {
+        let dir = temp_root();
+        let kernel = "7.3.8-pond1";
+        add_vmlinuz(dir.path(), kernel);
+        add_loaded_nvidia_module(dir.path(), "570.124.04");
+        assert!(restart_recommended_in(dir.path(), kernel).unwrap());
+    }
+
+    #[test]
+    fn restart_recommended_detects_unreadable_module_version() {
+        let dir = temp_root();
+        let kernel = "7.3.8-pond1";
+        add_vmlinuz(dir.path(), kernel);
+        add_nvidia_userspace(dir.path(), "570.124.04");
+        // A directory at the version path makes exists() true and read fail.
+        fs::create_dir_all(dir.path().join("sys/module/nvidia/version")).unwrap();
+        assert!(restart_recommended_in(dir.path(), kernel).unwrap());
     }
 }
