@@ -10,7 +10,7 @@ mod update;
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 
-pub use update::{update, updates_available};
+pub use update::{update, updates_available, UpdateOutcome};
 
 const CATALOG: &[u8] = include_bytes!("../../catalog.json");
 

@@ -359,8 +359,19 @@ impl Model {
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     if args == ["-u"] {
-        if libpm::update()? {
+        let outcome = libpm::update();
+        for failure in &outcome.failures {
+            eprintln!("error: {failure}");
+        }
+        if outcome.restart_required {
+            if !outcome.ok() {
+                eprintln!("warning: restart required despite update failures");
+            }
+            // Exit 2 tells the launcher shell that a restart is recommended.
             std::process::exit(2);
+        }
+        if !outcome.ok() {
+            std::process::exit(1);
         }
         return Ok(());
     }
