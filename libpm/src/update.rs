@@ -30,19 +30,29 @@ impl UpdateOutcome {
     }
 }
 
+fn parse_checkupdates(exit_code: Option<i32>, stdout: &str, stderr: &str) -> Result<bool> {
+    match exit_code {
+        Some(0) => Ok(stdout.lines().any(|line| !line.trim().is_empty())),
+        Some(2) => Ok(false),
+        _ => bail!(
+            "checkupdates failed ({}): {}",
+            exit_code
+                .map(|code| format!("exit status {}", code))
+                .unwrap_or_else(|| "terminated by signal".to_string()),
+            stderr.trim()
+        ),
+    }
+}
+
 pub fn updates_available() -> Result<bool> {
     let output = Command::new("checkupdates")
         .output()
         .context("running checkupdates")?;
-    match output.status.code() {
-        Some(0) => Ok(String::from_utf8_lossy(&output.stdout).lines().count() > 3),
-        Some(2) => Ok(false),
-        _ => bail!(
-            "checkupdates failed ({}): {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        ),
-    }
+    parse_checkupdates(
+        output.status.code(),
+        &String::from_utf8_lossy(&output.stdout),
+        &String::from_utf8_lossy(&output.stderr),
+    )
 }
 
 pub fn update() -> UpdateOutcome {
@@ -364,6 +374,27 @@ fn restart_recommended_in(root: &Path, kernel: &str) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn updates_available_counts_any_number_of_packages() {
+        for count in 0..=4 {
+            let stdout = (0..count)
+                .map(|i| format!("package-{} 1.0-1 -> 1.1-1\n", i))
+                .collect::<String>();
+            assert_eq!(
+                parse_checkupdates(Some(0), &stdout, "").unwrap(),
+                count > 0,
+                "package count {count}"
+            );
+        }
+    }
+
+    #[test]
+    fn updates_available_uses_checkupdates_exit_status() {
+        assert!(!parse_checkupdates(Some(2), "", "no updates").unwrap());
+        assert!(parse_checkupdates(Some(1), "", "database locked").is_err());
+        assert!(parse_checkupdates(None, "", "killed by signal").is_err());
+    }
 
     fn temp_root() -> tempfile::TempDir {
         tempfile::tempdir().expect("create temp directory")
