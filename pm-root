@@ -3,6 +3,9 @@ set -u
 umask 022
 case "$1" in
   pacman | nix) ;;
+  pond-boot-bless)
+    [ "$#" -eq 2 ] && [ "${2:-}" = "arm-auto" ] || exit 2
+    ;;
   *) exit 2 ;;
 esac
 # pkexec supplies the caller's UID so separate requests can share one ticket.

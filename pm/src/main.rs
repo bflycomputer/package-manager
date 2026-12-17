@@ -356,11 +356,55 @@ impl Model {
     }
 }
 
+fn update_exit_code(outcome: &libpm::UpdateOutcome) -> u8 {
+    if outcome.restart_required {
+        // Exit 2 tells the launcher shell that a restart is recommended.
+        2
+    } else if outcome.restart_detection_error.is_some() {
+        // Exit 3 means the update finished but restart requirements are unknown.
+        3
+    } else if !outcome.failures.is_empty() {
+        1
+    } else {
+        0
+    }
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     if args == ["-u"] {
-        if libpm::update()? {
-            std::process::exit(2);
+        let outcome = libpm::update();
+        for failure in &outcome.failures {
+            eprintln!("error: {failure}");
+        }
+        if let Some(error) = &outcome.restart_detection_error {
+            eprintln!("error: could not determine whether a restart is required: {error}");
+        }
+        match &outcome.boot_trial {
+            libpm::BootTrialStatus::NotRequired => {}
+            libpm::BootTrialStatus::Armed => {
+                eprintln!("info: next boot is armed as a trial; it will roll back if it fails");
+            }
+            libpm::BootTrialStatus::Skipped(reason) => {
+                eprintln!("warning: boot-trial rollback protection was not armed: {reason}");
+            }
+            libpm::BootTrialStatus::Failed(error) => {
+                eprintln!("warning: boot-trial rollback protection was not armed: {error}");
+            }
+        }
+        if outcome.restart_required && !outcome.failures.is_empty() {
+            eprintln!("warning: restart required despite update failures");
+        }
+        if !matches!(outcome.boot_trial, libpm::BootTrialStatus::Armed)
+            && std::path::Path::new("/run/pond-boot-rolled-back").exists()
+        {
+            eprintln!(
+                "warning: this boot used the fallback entry after a failed trial; retry the update and restart to arm a new protected trial"
+            );
+        }
+        let code = update_exit_code(&outcome);
+        if code != 0 {
+            std::process::exit(code.into());
         }
         return Ok(());
     }
@@ -393,4 +437,35 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::update_exit_code;
+    use libpm::{BootTrialStatus, UpdateOutcome};
+
+    #[test]
+    fn exit_codes_distinguish_success_failure_restart_and_unknown() {
+        assert_eq!(update_exit_code(&UpdateOutcome::default()), 0);
+
+        let failed = UpdateOutcome {
+            failures: vec!["Paru update failed: boom".to_string()],
+            ..UpdateOutcome::default()
+        };
+        assert_eq!(update_exit_code(&failed), 1);
+
+        let restart = UpdateOutcome {
+            restart_required: true,
+            failures: vec!["Paru update failed: boom".to_string()],
+            boot_trial: BootTrialStatus::Failed("pkexec denied".to_string()),
+            ..UpdateOutcome::default()
+        };
+        assert_eq!(update_exit_code(&restart), 2);
+
+        let unknown = UpdateOutcome {
+            restart_detection_error: Some("cannot read kernel release".to_string()),
+            ..UpdateOutcome::default()
+        };
+        assert_eq!(update_exit_code(&unknown), 3);
+    }
 }

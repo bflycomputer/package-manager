@@ -10,7 +10,7 @@ mod update;
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 
-pub use update::{update, updates_available};
+pub use update::{update, updates_available, BootTrialStatus, UpdateOutcome};
 
 const CATALOG: &[u8] = include_bytes!("../../catalog.json");
 
@@ -32,7 +32,9 @@ pub struct App {
 
 impl App {
     pub fn icon_path(&self) -> Option<String> {
-        self.icon.as_ref().map(|hash| format!("{ICON_DIR}/{hash}.webp"))
+        self.icon
+            .as_ref()
+            .map(|hash| format!("{ICON_DIR}/{hash}.webp"))
     }
 }
 
