@@ -11,9 +11,26 @@ const lockFile = `${statusFile}.lock`;
 // while the EXIT/signal trap guarantees `updating` never sticks on crash.
 const script = `
 status_file="$1"
+if ! command -v flock >/dev/null 2>&1; then
+  echo "flock is not available" > "$status_file.details"
+  echo failed > "$status_file"
+  if command -v notify-send >/dev/null 2>&1; then
+    notify-send "Pond update" -- "$(cat "$status_file.details")" 2>/dev/null || true
+  fi
+  exit 1
+fi
 exec 9>"$status_file.lock"
-if ! flock -n 9; then
+flock -E 11 -n 9
+lock_status=$?
+if [ "$lock_status" -eq 11 ]; then
   exit 0
+elif [ "$lock_status" -ne 0 ]; then
+  echo "Failed to acquire update lock (status $lock_status)" > "$status_file.details"
+  echo failed > "$status_file"
+  if command -v notify-send >/dev/null 2>&1; then
+    notify-send "Pond update" -- "$(cat "$status_file.details")" 2>/dev/null || true
+  fi
+  exit 1
 fi
 completed=0
 cleanup() {
@@ -25,7 +42,12 @@ cleanup() {
     fi
   fi
 }
-trap cleanup EXIT HUP INT TERM
+on_signal() {
+  cleanup
+  exit 1
+}
+trap cleanup EXIT
+trap on_signal HUP INT TERM
 
 shell=\${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/pond-shell
 [ -d "$shell" ] || shell=/etc/xdg/quickshell/pond-shell
@@ -34,7 +56,9 @@ exec 2>>"$status_file.details"
 echo updating > "$status_file"
 pm -u
 status=$?
-if [ "$status" -ne 0 ] && [ ! -s "$status_file.details" ]; then
+if [ "$status" -eq 3 ] && [ ! -s "$status_file.details" ]; then
+  echo "Update finished, but Pond could not confirm whether a restart is required" >> "$status_file.details"
+elif [ "$status" -ne 0 ] && [ ! -s "$status_file.details" ]; then
   echo "pm -u exited with status $status" >> "$status_file.details"
 fi
 case $status in 0) echo complete ;; 2) echo restart ;; *) echo failed ;; esac > "$status_file"

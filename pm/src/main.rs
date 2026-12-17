@@ -395,6 +395,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         if outcome.restart_required && !outcome.failures.is_empty() {
             eprintln!("warning: restart required despite update failures");
         }
+        if !matches!(outcome.boot_trial, libpm::BootTrialStatus::Armed)
+            && std::path::Path::new("/run/pond-boot-rolled-back").exists()
+        {
+            eprintln!(
+                "warning: this boot used the fallback entry after a failed trial; install a fix or run 'sudo pond-boot-bless clear' once ready"
+            );
+        }
         let code = update_exit_code(&outcome);
         if code != 0 {
             std::process::exit(code.into());

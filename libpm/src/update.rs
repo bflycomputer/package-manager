@@ -128,18 +128,16 @@ fn finish_update_with_tx(
 fn is_restart_critical_package(name: &str) -> bool {
     if matches!(
         name,
-        "linux"
-            | "nvidia"
-            | "dkms"
-            | "mkinitcpio"
-            | "grub"
-            | "systemd"
-            | "amd-ucode"
-            | "intel-ucode"
+        "linux" | "nvidia" | "dkms" | "mkinitcpio" | "grub" | "amd-ucode" | "intel-ucode"
     ) {
         return true;
     }
     if name.starts_with("linux-")
+        && name != "linux-firmware"
+        && !name.starts_with("linux-firmware-")
+        && !name.starts_with("linux-tools")
+        && name != "linux-pam"
+        && name != "linux-atm"
         && !name.ends_with("-headers")
         && !name.ends_with("-docs")
         && !name.ends_with("-api-headers")
@@ -271,7 +269,12 @@ fn valid_kver(kver: &str) -> bool {
     !kver.is_empty() && !kver.contains('/') && kver != "." && kver != ".."
 }
 
-fn nvidia_glcore_versions(root: &Path) -> Vec<String> {
+fn nvidia_userspace_versions(root: &Path) -> Vec<String> {
+    const PREFIXES: [&str; 3] = [
+        "libnvidia-glcore.so.",
+        "libGLX_nvidia.so.",
+        "libnvidia-ml.so.",
+    ];
     let lib_dirs = [root.join("usr/lib"), root.join("usr/lib64")];
     let mut versions = Vec::new();
     for dir in lib_dirs {
@@ -281,8 +284,12 @@ fn nvidia_glcore_versions(root: &Path) -> Vec<String> {
         };
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
-            if let Some(version) = name.strip_prefix("libnvidia-glcore.so.") {
-                versions.push(version.to_string());
+            for prefix in PREFIXES {
+                if let Some(version) = name.strip_prefix(prefix) {
+                    if version.contains('.') {
+                        versions.push(version.to_string());
+                    }
+                }
             }
         }
     }
@@ -424,7 +431,7 @@ fn nvidia_intentionally_inactive(root: &Path) -> bool {
 }
 
 fn nvidia_restart_required(root: &Path, _kernel: &str) -> bool {
-    let installed = nvidia_glcore_versions(root);
+    let installed = nvidia_userspace_versions(root);
     let version_file = root.join("sys/module/nvidia/version");
 
     if installed.is_empty() {
@@ -861,7 +868,7 @@ mod tests {
         assert!(!critical_packages_changed(&before, &unchanged));
 
         let headers_only = parse_pacman_q_critical(
-            "linux-pond 7.3.8-1\nlinux-pond-headers 7.3.9-1\nfirefox 136.0-1\n",
+            "linux-pond 7.3.8-1\nlinux-pond-headers 7.3.9-1\nlinux-firmware 20261201-1\nlinux-firmware-amdgpu 20261201-1\nsystemd 260-1\nfirefox 136.0-1\n",
         );
         assert!(!critical_packages_changed(&before, &headers_only));
 
@@ -1051,5 +1058,18 @@ mod tests {
         assert!(outcome.restart_required);
         assert_eq!(outcome.restart_detection_error, None);
         assert_eq!(outcome.boot_trial, BootTrialStatus::Armed);
+    }
+
+    #[test]
+    fn restart_recommended_detects_libglx_nvidia_when_glcore_missing() {
+        let dir = temp_root();
+        let kernel = "7.3.8-pond1";
+        add_vmlinuz(dir.path(), kernel);
+        fs::create_dir_all(dir.path().join("usr/lib")).unwrap();
+        fs::write(dir.path().join("usr/lib/libGLX_nvidia.so.570.124.04"), "").unwrap();
+        fs::write(dir.path().join("usr/lib/libGLX_nvidia.so.1"), "").unwrap();
+        add_nvidia_gpu(dir.path());
+        add_loaded_nvidia_module(dir.path(), "570.86.16");
+        assert!(restart_recommended_in(dir.path(), kernel).unwrap());
     }
 }
