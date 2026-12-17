@@ -399,7 +399,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             && std::path::Path::new("/run/pond-boot-rolled-back").exists()
         {
             eprintln!(
-                "warning: this boot used the fallback entry after a failed trial; install a fix or run 'sudo pond-boot-bless clear' once ready"
+                "warning: this boot used the fallback entry after a failed trial; retry the update and restart to arm a new protected trial"
             );
         }
         let code = update_exit_code(&outcome);
