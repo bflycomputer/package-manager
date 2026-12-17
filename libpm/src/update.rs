@@ -67,9 +67,7 @@ pub fn update() -> UpdateOutcome {
         (paru, flatpak, nix)
     });
     let after = snapshot_critical_packages();
-    let tx_restart = before
-        .zip(after)
-        .is_some_and(|(b, a)| critical_packages_changed(&b, &a));
+    let tx_restart = resolve_tx_restart(before, after);
 
     finish_update_with_tx(
         [("Paru", paru), ("Flatpak", flatpak), ("Nix", nix)],
@@ -85,15 +83,16 @@ fn finish_update(
     detect_restart: impl FnOnce() -> Result<bool>,
     arm_trial: impl FnOnce() -> BootTrialStatus,
 ) -> UpdateOutcome {
-    finish_update_with_tx(results, false, detect_restart, arm_trial)
+    finish_update_with_tx(results, Ok(false), detect_restart, arm_trial)
 }
 
 /// Combine provider results with authoritative transaction metadata and runtime
 /// restart detection. A failed provider must never suppress restart detection
-/// or trial-boot arming for updates that already succeeded.
+/// or trial-boot arming for updates that already succeeded, and a failed package
+/// snapshot must never silently look like an unchanged package set.
 fn finish_update_with_tx(
     results: impl IntoIterator<Item = (&'static str, Result<()>)>,
-    tx_restart: bool,
+    tx_restart: Result<bool>,
     detect_restart: impl FnOnce() -> Result<bool>,
     arm_trial: impl FnOnce() -> BootTrialStatus,
 ) -> UpdateOutcome {
@@ -101,13 +100,17 @@ fn finish_update_with_tx(
         .into_iter()
         .filter_map(|(source, result)| Some(format!("{source} update failed: {:#}", result.err()?)))
         .collect();
-    let (restart_required, restart_detection_error) = if tx_restart {
-        (true, None)
-    } else {
-        match detect_restart() {
+    let (restart_required, restart_detection_error) = match tx_restart {
+        Ok(true) => (true, None),
+        Ok(false) => match detect_restart() {
             Ok(restart) => (restart, None),
             Err(error) => (false, Some(format!("{error:#}"))),
-        }
+        },
+        Err(tx_error) => match detect_restart() {
+            Ok(true) => (true, None),
+            Ok(false) => (false, Some(format!("{tx_error:#}"))),
+            Err(rt_error) => (false, Some(format!("{tx_error:#}; {rt_error:#}"))),
+        },
     };
     let boot_trial = if restart_required {
         arm_trial()
@@ -125,7 +128,14 @@ fn finish_update_with_tx(
 fn is_restart_critical_package(name: &str) -> bool {
     if matches!(
         name,
-        "linux" | "nvidia" | "dkms" | "mkinitcpio" | "grub" | "systemd" | "amd-ucode" | "intel-ucode"
+        "linux"
+            | "nvidia"
+            | "dkms"
+            | "mkinitcpio"
+            | "grub"
+            | "systemd"
+            | "amd-ucode"
+            | "intel-ucode"
     ) {
         return true;
     }
@@ -152,14 +162,34 @@ fn parse_pacman_q_critical(stdout: &str) -> BTreeMap<String, String> {
     map
 }
 
-fn snapshot_critical_packages() -> Option<BTreeMap<String, String>> {
-    let output = Command::new("pacman").arg("-Q").output().ok()?;
+fn snapshot_critical_packages() -> Result<BTreeMap<String, String>> {
+    let output = Command::new("pacman")
+        .arg("-Q")
+        .output()
+        .context("running pacman -Q for restart detection")?;
     if !output.status.success() {
-        return None;
+        bail!(
+            "pacman -Q failed ({}): {}",
+            output
+                .status
+                .code()
+                .map(|code| format!("exit status {code}"))
+                .unwrap_or_else(|| "terminated by signal".to_string()),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
     }
-    Some(parse_pacman_q_critical(&String::from_utf8_lossy(
+    Ok(parse_pacman_q_critical(&String::from_utf8_lossy(
         &output.stdout,
     )))
+}
+
+fn resolve_tx_restart(
+    before: Result<BTreeMap<String, String>>,
+    after: Result<BTreeMap<String, String>>,
+) -> Result<bool> {
+    let before = before.context("before-update package snapshot")?;
+    let after = after.context("after-update package snapshot")?;
+    Ok(critical_packages_changed(&before, &after))
 }
 
 fn critical_packages_changed(
@@ -332,25 +362,47 @@ fn modprobe_line_disables_nvidia(line: &str) -> bool {
     }
 }
 
+fn effective_modprobe_conf_files(root: &Path) -> Vec<std::path::PathBuf> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut files = Vec::new();
+    for rel_dir in [
+        "etc/modprobe.d",
+        "run/modprobe.d",
+        "usr/local/lib/modprobe.d",
+        "usr/lib/modprobe.d",
+    ] {
+        let entries = match fs::read_dir(root.join(rel_dir)) {
+            Ok(entries) => entries,
+            Err(_) => continue,
+        };
+        let mut dir_entries: Vec<_> = entries.flatten().collect();
+        dir_entries.sort_by_key(|entry| entry.file_name());
+        for entry in dir_entries {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("conf") {
+                continue;
+            }
+            if !seen.insert(entry.file_name()) {
+                continue;
+            }
+            files.push(path);
+        }
+    }
+    files
+}
+
 fn nvidia_explicitly_disabled(root: &Path) -> bool {
     if let Ok(cmdline) = fs::read_to_string(root.join("proc/cmdline")) {
         if cmdline_blacklists_nvidia(&cmdline) {
             return true;
         }
     }
-    for dir in [root.join("etc/modprobe.d"), root.join("usr/lib/modprobe.d")] {
-        let entries = match fs::read_dir(&dir) {
-            Ok(entries) => entries,
-            Err(_) => continue,
+    for path in effective_modprobe_conf_files(root) {
+        let Ok(content) = fs::read_to_string(path) else {
+            continue;
         };
-        for entry in entries.flatten() {
-            let content = match fs::read_to_string(entry.path()) {
-                Ok(content) => content,
-                Err(_) => continue,
-            };
-            if content.lines().any(modprobe_line_disables_nvidia) {
-                return true;
-            }
+        if content.lines().any(modprobe_line_disables_nvidia) {
+            return true;
         }
     }
     false
@@ -818,9 +870,8 @@ mod tests {
         );
         assert!(critical_packages_changed(&before, &kernel_upgraded));
 
-        let nvidia_added = parse_pacman_q_critical(
-            "linux-pond 7.3.8-1\nnvidia-580xx-utils 580.196.11-1\n",
-        );
+        let nvidia_added =
+            parse_pacman_q_critical("linux-pond 7.3.8-1\nnvidia-580xx-utils 580.196.11-1\n");
         assert!(critical_packages_changed(&before, &nvidia_added));
 
         let kernel_removed = parse_pacman_q_critical("firefox 136.0-1\n");
@@ -832,7 +883,164 @@ mod tests {
         let mut armed = false;
         let outcome = finish_update_with_tx(
             [("Paru", Ok(())), ("Flatpak", Ok(())), ("Nix", Ok(()))],
-            true,
+            Ok(true),
+            || Ok(false),
+            || {
+                armed = true;
+                BootTrialStatus::Armed
+            },
+        );
+        assert!(armed);
+        assert!(outcome.restart_required);
+        assert_eq!(outcome.restart_detection_error, None);
+        assert_eq!(outcome.boot_trial, BootTrialStatus::Armed);
+    }
+
+    #[test]
+    fn non_conf_modprobe_backups_do_not_disable_nvidia() {
+        let dir = temp_root();
+        let kernel = "7.3.8-pond1";
+        add_vmlinuz(dir.path(), kernel);
+        add_nvidia_userspace(dir.path(), "570.124.04");
+        add_nvidia_gpu(dir.path());
+        fs::create_dir_all(dir.path().join("etc/modprobe.d")).unwrap();
+        fs::write(
+            dir.path().join("etc/modprobe.d/nvidia.conf.pacsave"),
+            "blacklist nvidia\n",
+        )
+        .unwrap();
+        fs::create_dir_all(dir.path().join("usr/lib/modprobe.d")).unwrap();
+        fs::write(
+            dir.path().join("usr/lib/modprobe.d/blacklist.conf.bak"),
+            "blacklist nvidia\n",
+        )
+        .unwrap();
+        assert!(restart_recommended_in(dir.path(), kernel).unwrap());
+    }
+
+    #[test]
+    fn higher_precedence_modprobe_conf_overrides_lower_blacklist() {
+        let dir = temp_root();
+        let kernel = "7.3.8-pond1";
+        add_vmlinuz(dir.path(), kernel);
+        add_nvidia_userspace(dir.path(), "570.124.04");
+        add_nvidia_gpu(dir.path());
+        fs::create_dir_all(dir.path().join("usr/lib/modprobe.d")).unwrap();
+        fs::write(
+            dir.path().join("usr/lib/modprobe.d/nvidia.conf"),
+            "blacklist nvidia\n",
+        )
+        .unwrap();
+        fs::create_dir_all(dir.path().join("etc/modprobe.d")).unwrap();
+        fs::write(dir.path().join("etc/modprobe.d/nvidia.conf"), "").unwrap();
+        assert!(restart_recommended_in(dir.path(), kernel).unwrap());
+    }
+
+    #[test]
+    fn run_and_usr_local_modprobe_conf_disable_nvidia() {
+        let dir = temp_root();
+        let kernel = "7.3.8-pond1";
+        add_vmlinuz(dir.path(), kernel);
+        add_nvidia_userspace(dir.path(), "570.124.04");
+        add_nvidia_gpu(dir.path());
+        fs::create_dir_all(dir.path().join("run/modprobe.d")).unwrap();
+        fs::write(
+            dir.path().join("run/modprobe.d/blacklist.conf"),
+            "blacklist nvidia\n",
+        )
+        .unwrap();
+        assert!(!restart_recommended_in(dir.path(), kernel).unwrap());
+
+        let dir2 = temp_root();
+        add_vmlinuz(dir2.path(), kernel);
+        add_nvidia_userspace(dir2.path(), "570.124.04");
+        add_nvidia_gpu(dir2.path());
+        fs::create_dir_all(dir2.path().join("usr/local/lib/modprobe.d")).unwrap();
+        fs::write(
+            dir2.path().join("usr/local/lib/modprobe.d/blacklist.conf"),
+            "blacklist nvidia\n",
+        )
+        .unwrap();
+        assert!(!restart_recommended_in(dir2.path(), kernel).unwrap());
+    }
+
+    #[test]
+    fn tx_snapshot_before_failure_reports_restart_detection_error() {
+        let before = Err(anyhow!("pacman missing"));
+        let after = Ok(parse_pacman_q_critical("linux-pond 7.3.8-1\n"));
+        let tx = resolve_tx_restart(before, after);
+        let outcome = finish_update_with_tx(
+            [("Paru", Ok(())), ("Flatpak", Ok(())), ("Nix", Ok(()))],
+            tx,
+            || Ok(false),
+            || BootTrialStatus::Armed,
+        );
+        assert!(!outcome.restart_required);
+        assert!(outcome
+            .restart_detection_error
+            .as_deref()
+            .is_some_and(|e| e.contains("before-update package snapshot")));
+        assert!(!outcome.ok());
+    }
+
+    #[test]
+    fn tx_snapshot_after_failure_reports_restart_detection_error() {
+        let before = Ok(parse_pacman_q_critical("linux-pond 7.3.8-1\n"));
+        let after = Err(anyhow!("pacman exited 1"));
+        let tx = resolve_tx_restart(before, after);
+        let outcome = finish_update_with_tx(
+            [("Paru", Ok(())), ("Flatpak", Ok(())), ("Nix", Ok(()))],
+            tx,
+            || Ok(false),
+            || BootTrialStatus::Armed,
+        );
+        assert!(!outcome.restart_required);
+        assert!(outcome
+            .restart_detection_error
+            .as_deref()
+            .is_some_and(|e| e.contains("after-update package snapshot")));
+        assert!(!outcome.ok());
+    }
+
+    #[test]
+    fn tx_snapshot_both_failures_report_restart_detection_error() {
+        let tx = resolve_tx_restart(Err(anyhow!("before err")), Err(anyhow!("after err")));
+        let outcome = finish_update_with_tx(
+            [("Paru", Ok(())), ("Flatpak", Ok(())), ("Nix", Ok(()))],
+            tx,
+            || Ok(false),
+            || BootTrialStatus::Armed,
+        );
+        assert!(!outcome.restart_required);
+        assert!(outcome.restart_detection_error.is_some());
+        assert!(!outcome.ok());
+    }
+
+    #[test]
+    fn tx_snapshot_unchanged_uses_runtime_restart_detection() {
+        let snap = parse_pacman_q_critical("linux-pond 7.3.8-1\n");
+        let tx = resolve_tx_restart(Ok(snap.clone()), Ok(snap));
+        let outcome = finish_update_with_tx(
+            [("Paru", Ok(())), ("Flatpak", Ok(())), ("Nix", Ok(()))],
+            tx,
+            || Ok(false),
+            || BootTrialStatus::Armed,
+        );
+        assert!(!outcome.restart_required);
+        assert_eq!(outcome.restart_detection_error, None);
+        assert_eq!(outcome.boot_trial, BootTrialStatus::NotRequired);
+        assert!(outcome.ok());
+    }
+
+    #[test]
+    fn tx_snapshot_critical_change_triggers_restart_and_arms_trial() {
+        let before = parse_pacman_q_critical("grub 2.12-1\n");
+        let after = parse_pacman_q_critical("grub 2.12-2\n");
+        let tx = resolve_tx_restart(Ok(before), Ok(after));
+        let mut armed = false;
+        let outcome = finish_update_with_tx(
+            [("Paru", Ok(())), ("Flatpak", Ok(())), ("Nix", Ok(()))],
+            tx,
             || Ok(false),
             || {
                 armed = true;
