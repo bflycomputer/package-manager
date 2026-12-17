@@ -1,4 +1,4 @@
-use std::{fs, path::Path, process::Command, thread};
+use std::{collections::BTreeMap, fs, path::Path, process::Command, thread};
 
 use anyhow::{anyhow, bail, Context, Result};
 
@@ -56,6 +56,7 @@ pub fn updates_available() -> Result<bool> {
 }
 
 pub fn update() -> UpdateOutcome {
+    let before = snapshot_critical_packages();
     let (paru, flatpak, nix) = thread::scope(|scope| {
         let paru = scope.spawn(|| crate::paru::update().and_then(|()| crate::nix::update_gpu()));
         let flatpak = crate::flatpak::update();
@@ -65,19 +66,34 @@ pub fn update() -> UpdateOutcome {
             .unwrap_or_else(|_| Err(anyhow!("Paru update worker panicked")));
         (paru, flatpak, nix)
     });
+    let after = snapshot_critical_packages();
+    let tx_restart = before
+        .zip(after)
+        .is_some_and(|(b, a)| critical_packages_changed(&b, &a));
 
-    finish_update(
+    finish_update_with_tx(
         [("Paru", paru), ("Flatpak", flatpak), ("Nix", nix)],
+        tx_restart,
         restart_recommended,
         arm_boot_trial,
     )
 }
 
-/// Combine provider results with restart detection. A failed provider must
-/// never suppress restart detection or trial-boot arming for updates that
-/// already succeeded.
+#[cfg(test)]
 fn finish_update(
     results: impl IntoIterator<Item = (&'static str, Result<()>)>,
+    detect_restart: impl FnOnce() -> Result<bool>,
+    arm_trial: impl FnOnce() -> BootTrialStatus,
+) -> UpdateOutcome {
+    finish_update_with_tx(results, false, detect_restart, arm_trial)
+}
+
+/// Combine provider results with authoritative transaction metadata and runtime
+/// restart detection. A failed provider must never suppress restart detection
+/// or trial-boot arming for updates that already succeeded.
+fn finish_update_with_tx(
+    results: impl IntoIterator<Item = (&'static str, Result<()>)>,
+    tx_restart: bool,
     detect_restart: impl FnOnce() -> Result<bool>,
     arm_trial: impl FnOnce() -> BootTrialStatus,
 ) -> UpdateOutcome {
@@ -85,9 +101,13 @@ fn finish_update(
         .into_iter()
         .filter_map(|(source, result)| Some(format!("{source} update failed: {:#}", result.err()?)))
         .collect();
-    let (restart_required, restart_detection_error) = match detect_restart() {
-        Ok(restart) => (restart, None),
-        Err(error) => (false, Some(format!("{error:#}"))),
+    let (restart_required, restart_detection_error) = if tx_restart {
+        (true, None)
+    } else {
+        match detect_restart() {
+            Ok(restart) => (restart, None),
+            Err(error) => (false, Some(format!("{error:#}"))),
+        }
     };
     let boot_trial = if restart_required {
         arm_trial()
@@ -100,6 +120,53 @@ fn finish_update(
         failures,
         boot_trial,
     }
+}
+
+fn is_restart_critical_package(name: &str) -> bool {
+    if matches!(
+        name,
+        "linux" | "nvidia" | "dkms" | "mkinitcpio" | "grub" | "systemd" | "amd-ucode" | "intel-ucode"
+    ) {
+        return true;
+    }
+    if name.starts_with("linux-")
+        && !name.ends_with("-headers")
+        && !name.ends_with("-docs")
+        && !name.ends_with("-api-headers")
+    {
+        return true;
+    }
+    name.starts_with("nvidia-") || name.starts_with("lib32-nvidia-")
+}
+
+fn parse_pacman_q_critical(stdout: &str) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    for line in stdout.lines() {
+        let mut parts = line.split_whitespace();
+        if let (Some(name), Some(version)) = (parts.next(), parts.next()) {
+            if is_restart_critical_package(name) {
+                map.insert(name.to_string(), version.to_string());
+            }
+        }
+    }
+    map
+}
+
+fn snapshot_critical_packages() -> Option<BTreeMap<String, String>> {
+    let output = Command::new("pacman").arg("-Q").output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(parse_pacman_q_critical(&String::from_utf8_lossy(
+        &output.stdout,
+    )))
+}
+
+fn critical_packages_changed(
+    before: &BTreeMap<String, String>,
+    after: &BTreeMap<String, String>,
+) -> bool {
+    before != after
 }
 
 const POND_BOOT_BLESS: &str = "/usr/bin/pond-boot-bless";
@@ -237,28 +304,6 @@ fn nvidia_gpu_uses_nouveau(root: &Path) -> bool {
     })
 }
 
-fn nvidia_module_available(root: &Path, kernel: &str) -> bool {
-    if !valid_kver(kernel) {
-        return false;
-    }
-    let module_dirs = [
-        root.join("usr/lib/modules")
-            .join(kernel)
-            .join("extramodules"),
-        root.join("usr/lib/modules")
-            .join(kernel)
-            .join("kernel/drivers/video"),
-    ];
-    for dir in module_dirs {
-        for suffix in ["ko", "ko.zst", "ko.xz", "ko.gz"] {
-            if dir.join(format!("nvidia.{suffix}")).is_file() {
-                return true;
-            }
-        }
-    }
-    false
-}
-
 fn cmdline_blacklists_nvidia(cmdline: &str) -> bool {
     const PREFIXES: [&str; 3] = [
         "module_blacklist=",
@@ -326,7 +371,7 @@ fn nvidia_intentionally_inactive(root: &Path) -> bool {
     !nvidia_gpu_present(root) || nvidia_explicitly_disabled(root) || nvidia_gpu_uses_nouveau(root)
 }
 
-fn nvidia_restart_required(root: &Path, kernel: &str) -> bool {
+fn nvidia_restart_required(root: &Path, _kernel: &str) -> bool {
     let installed = nvidia_glcore_versions(root);
     let version_file = root.join("sys/module/nvidia/version");
 
@@ -751,5 +796,52 @@ mod tests {
         // A directory at the version path makes exists() true and read fail.
         fs::create_dir_all(dir.path().join("sys/module/nvidia/version")).unwrap();
         assert!(restart_recommended_in(dir.path(), kernel).unwrap());
+    }
+
+    #[test]
+    fn critical_package_changes_trigger_restart_reliably() {
+        let before = parse_pacman_q_critical(
+            "linux-pond 7.3.8-1\nlinux-pond-headers 7.3.8-1\nfirefox 135.0-1\n",
+        );
+        let unchanged = parse_pacman_q_critical(
+            "linux-pond 7.3.8-1\nlinux-pond-headers 7.3.8-1\nfirefox 136.0-1\n",
+        );
+        assert!(!critical_packages_changed(&before, &unchanged));
+
+        let headers_only = parse_pacman_q_critical(
+            "linux-pond 7.3.8-1\nlinux-pond-headers 7.3.9-1\nfirefox 136.0-1\n",
+        );
+        assert!(!critical_packages_changed(&before, &headers_only));
+
+        let kernel_upgraded = parse_pacman_q_critical(
+            "linux-pond 7.3.9-1\nlinux-pond-headers 7.3.9-1\nfirefox 136.0-1\n",
+        );
+        assert!(critical_packages_changed(&before, &kernel_upgraded));
+
+        let nvidia_added = parse_pacman_q_critical(
+            "linux-pond 7.3.8-1\nnvidia-580xx-utils 580.196.11-1\n",
+        );
+        assert!(critical_packages_changed(&before, &nvidia_added));
+
+        let kernel_removed = parse_pacman_q_critical("firefox 136.0-1\n");
+        assert!(critical_packages_changed(&before, &kernel_removed));
+    }
+
+    #[test]
+    fn finish_update_with_tx_arms_boot_trial_even_when_runtime_heuristic_is_false() {
+        let mut armed = false;
+        let outcome = finish_update_with_tx(
+            [("Paru", Ok(())), ("Flatpak", Ok(())), ("Nix", Ok(()))],
+            true,
+            || Ok(false),
+            || {
+                armed = true;
+                BootTrialStatus::Armed
+            },
+        );
+        assert!(armed);
+        assert!(outcome.restart_required);
+        assert_eq!(outcome.restart_detection_error, None);
+        assert_eq!(outcome.boot_trial, BootTrialStatus::Armed);
     }
 }
