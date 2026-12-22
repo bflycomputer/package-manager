@@ -1,0 +1,14 @@
+[Unit]
+Description=Download Pond updates in the background
+ConditionACPower=true
+
+[Service]
+Type=oneshot
+ExecCondition=/bin/sh -c '! find /var/cache/pond-pm -maxdepth 1 -name downloaded -mmin -1200 | grep -q .'
+ExecCondition=/usr/bin/nm-online -qx
+ExecCondition=/bin/sh -c '! busctl get-property org.freedesktop.NetworkManager /org/freedesktop/NetworkManager org.freedesktop.NetworkManager Metered | grep -q "u [13]"'
+ExecStart=/usr/bin/pm -d
+ExecStartPost=/usr/bin/touch /var/cache/pond-pm/downloaded
+CPUSchedulingPolicy=idle
+IOSchedulingClass=idle
+TimeoutStartSec=6h
