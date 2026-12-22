@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::error::Error;
 use std::io;
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
@@ -356,10 +357,17 @@ impl Model {
     }
 }
 
+fn list_rebuilt() -> io::Result<ExitStatus> {
+    Command::new("pkexec")
+        .args(["pm-root", "pm", "--list-rebuilt"])
+        .stdin(Stdio::null())
+        .status()
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     if args == ["-u"] {
-        if libpm::update()? {
+        if libpm::update(list_rebuilt)? {
             std::process::exit(2);
         }
         return Ok(());
