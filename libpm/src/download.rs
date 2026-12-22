@@ -135,7 +135,7 @@ impl Update<'_> {
             .args(["-sfL", "--fail-early", "--connect-timeout", "20"])
             .args(["--speed-limit", "1024", "--speed-time", "60"])
             .args(["--max-filesize", &MAX_SIZE.to_string()])
-            .args(["-o", &delta, &format!("{source}/{old}.delta")])
+            .args(["-o", &delta, &format!("{source}/{old}.bsdiff")])
             .args(["-o", &signature])
             .arg(format!("{source}/{}.sig", self.file.trim_end_matches(".zst")))
             .stdin(Stdio::null())

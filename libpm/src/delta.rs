@@ -1,47 +1,55 @@
-use std::fs::File;
+use std::{
+    fs::File,
+    io::{copy, BufReader, BufWriter, Read, Write},
+    os::unix::fs::FileExt,
+};
 
-use anyhow::{anyhow, ensure, Context, Result};
-use memmap2::{Mmap, MmapMut, UncheckedAdvice};
-use zstd::zstd_safe::{self, DCtx, DParameter, InBuffer, OutBuffer};
+use anyhow::{ensure, Context, Result};
+use memmap2::Mmap;
+use zstd::Decoder;
 
-const RELEASE_EVERY: usize = 8 << 20;
+const HEADER: usize = 32;
+const CHUNK: usize = 1 << 20;
 
 pub(crate) fn apply_delta(old: &File, delta: &File, new: &File) -> Result<()> {
-    let old = unsafe { Mmap::map(old)? };
     let delta = unsafe { Mmap::map(delta)? };
-    let size = zstd_safe::get_frame_content_size(&delta)
-        .ok()
-        .flatten()
-        .context("the delta does not declare a size")? as usize;
-    new.set_len(size as u64)?;
-    let mut new = unsafe { MmapMut::map_mut(new)? };
+    let (header, streams) = delta.split_at_checked(HEADER).context("the delta has no header")?;
+    let [control, diff, _, size] = numbers(header);
+    let (control, streams) =
+        streams.split_at_checked(control as usize).context("the delta is truncated")?;
+    let (diff, extra) = streams.split_at_checked(diff as usize).context("the delta is truncated")?;
+    let mut control = BufReader::new(Decoder::with_buffer(control)?);
+    let mut diff = BufReader::new(Decoder::with_buffer(diff)?);
+    let mut extra = BufReader::new(Decoder::with_buffer(extra)?);
 
-    let mut context = DCtx::create();
-    check(context.set_parameter(DParameter::WindowLogMax(31)))?;
-    check(context.set_parameter(DParameter::StableOutBuffer(true)))?;
-    check(context.ref_prefix(&old))?;
-    let (mut read, mut written, mut released, mut wanted) = (0, 0, 0, 1);
-    while wanted > 0 {
-        ensure!(read < delta.len(), "the delta is truncated");
-        let mut input = InBuffer::around(&delta[read..delta.len().min(read + wanted)]);
-        let mut output = OutBuffer::around_pos(&mut new[..], written);
-        wanted = check(context.decompress_stream(&mut output, &mut input))?;
-        written = output.pos();
-        read += input.pos();
-        if written - released >= RELEASE_EVERY {
-            // SAFETY: these are shared file mappings, so dropped pages are read back from the file.
-            unsafe {
-                old.unchecked_advise(UncheckedAdvice::DontNeed)?;
-                delta.unchecked_advise(UncheckedAdvice::DontNeed)?;
-                new.unchecked_advise(UncheckedAdvice::DontNeed)?;
+    let mut new = BufWriter::with_capacity(CHUNK, new);
+    let (mut added, mut base) = (vec![0; CHUNK], vec![0; CHUNK]);
+    let mut left = size;
+    while left > 0 {
+        let mut entry = [0; 24];
+        control.read_exact(&mut entry)?;
+        let [mut position, mut add, insert] = numbers(&entry);
+        ensure!(add <= left && insert <= left - add, "the delta is longer than {size} bytes");
+        left -= add + insert;
+        while add > 0 {
+            let length = add.min(CHUNK as u64) as usize;
+            let (added, base) = (&mut added[..length], &mut base[..length]);
+            diff.read_exact(added)?;
+            old.read_exact_at(base, position)?;
+            for (byte, old) in added.iter_mut().zip(base) {
+                *byte = byte.wrapping_add(*old);
             }
-            released = written;
+            new.write_all(added)?;
+            position += length as u64;
+            add -= length as u64;
         }
+        let inserted = copy(&mut extra.by_ref().take(insert), &mut new)?;
+        ensure!(inserted == insert, "the delta is truncated");
     }
-    ensure!(written == size, "the delta produced {written} of {size} bytes");
+    new.flush()?;
     Ok(())
 }
 
-fn check(result: zstd_safe::SafeResult) -> Result<usize> {
-    result.map_err(|code| anyhow!("applying the delta failed: {}", zstd_safe::get_error_name(code)))
+fn numbers<const N: usize>(bytes: &[u8]) -> [u64; N] {
+    std::array::from_fn(|i| u64::from_le_bytes(std::array::from_fn(|j| bytes[i * 8 + j])))
 }
