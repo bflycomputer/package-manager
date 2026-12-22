@@ -2,7 +2,7 @@
 set -u
 umask 022
 case "$1" in
-  pacman | nix) ;;
+  pacman | nix | pm) ;;
   *) exit 2 ;;
 esac
 # pkexec supplies the caller's UID so separate requests can share one ticket.

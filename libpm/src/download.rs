@@ -10,55 +10,92 @@ use anyhow::{ensure, Context, Result};
 
 const DELTAS: &str = "https://repo.butterfly.so/deltas";
 const CACHE: &str = "/var/cache/pacman/pkg";
+const SYSTEM_DATABASE: &str = "/var/lib/pacman";
 const DATABASE: &str = "/var/cache/pond-pm/db";
 const PACKAGES: &str = "/var/cache/pond-pm/pkg";
 const WORK: &str = "/var/cache/pond-pm/work";
 const MAX_SIZE: u64 = 1 << 30;
+pub(crate) const CONFIG: &str = "/usr/share/pond-pm/pacman.conf";
 
 struct Update<'a> {
     repository: &'a str,
     name: &'a str,
     version: &'a str,
     file: &'a str,
+    location: &'a str,
 }
 
 pub fn download_updates() -> Result<()> {
     fs::create_dir_all(DATABASE).context("creating the update database")?;
     fs::create_dir_all(PACKAGES).context("creating the update cache")?;
     let _ = fs::remove_file(format!("{DATABASE}/db.lck"));
-    let _ = symlink("/var/lib/pacman/local", format!("{DATABASE}/local"));
+    let _ = symlink(format!("{SYSTEM_DATABASE}/local"), format!("{DATABASE}/local"));
 
-    run(pacman().arg("-Sy"))?;
-    let pending = run(pacman()
-        .args(["--cachedir", CACHE, "--cachedir", PACKAGES, "-Su", "--noconfirm"])
-        .args(["--print", "--print-format", "%r %n %v %f %l"]))?;
-    let installed = run(pacman().arg("-Q"))?;
+    let pending = refresh(DATABASE)?;
+    let installed = run(pacman(DATABASE).arg("-Q"))?;
     let installed: HashMap<&str, &str> =
         installed.lines().filter_map(|line| line.split_once(' ')).collect();
 
     let mut remaining = Vec::new();
-    for line in pending.lines() {
-        let fields: Vec<&str> = line.split(' ').collect();
-        let [repository, name, version, file, location] = fields[..] else {
-            continue;
-        };
-        let update = Update { repository, name, version, file };
-        if location.starts_with("file:") || Path::new(&update.rebuilt()).exists() {
+    for update in updates(&pending) {
+        if update.location.starts_with("file:") || Path::new(&update.rebuilt()).exists() {
             continue;
         }
-        let rebuilt = installed.get(name).map_or(Ok(false), |version| update.rebuild(version));
+        let rebuilt =
+            installed.get(update.name).map_or(Ok(false), |version| update.rebuild(version));
         if let Err(error) = &rebuilt {
-            eprintln!("{name}: {error:#}");
+            eprintln!("{}: {error:#}", update.name);
         }
         if !rebuilt.unwrap_or(false) {
-            remaining.push(format!("{repository}/{name}"));
+            remaining.push(format!("{}/{}", update.repository, update.name));
         }
     }
     let _ = fs::remove_dir_all(WORK);
     if !remaining.is_empty() {
-        run(pacman().args(["--cachedir", PACKAGES, "-Swdd", "--noconfirm"]).args(remaining))?;
+        run(pacman(DATABASE)
+            .args(["--cachedir", PACKAGES, "-Swdd", "--noconfirm"])
+            .args(remaining))?;
     }
     Ok(())
+}
+
+pub fn list_rebuilt() -> Result<()> {
+    fs::create_dir_all(PACKAGES).context("creating the update cache")?;
+    let pending = refresh(SYSTEM_DATABASE)?;
+    let rebuilt: Vec<String> = updates(&pending)
+        .map(|update| update.rebuilt())
+        .filter(|path| Path::new(path).exists())
+        .collect();
+
+    let scratch = tempfile::tempdir()?;
+    let index = scratch.path().join("pond-delta.db.tar");
+    fs::write(&index, [0; 10240])?;
+    if !rebuilt.is_empty() {
+        if let Err(error) = run(Command::new("repo-add").arg(&index).args(rebuilt)) {
+            eprintln!("ignoring the rebuilt packages: {error:#}");
+            fs::write(&index, [0; 10240])?;
+        }
+    }
+    fs::copy(&index, format!("{SYSTEM_DATABASE}/sync/pond-delta.db"))
+        .context("listing the rebuilt packages")?;
+    Ok(())
+}
+
+fn refresh(database: &str) -> Result<String> {
+    run(pacman(database).arg("-Sy"))?;
+    run(pacman(database)
+        .args(["--cachedir", CACHE, "--cachedir", PACKAGES, "-Su", "--noconfirm"])
+        .args(["--print", "--print-format", "%r %n %v %f %l"]))
+}
+
+fn updates(pending: &str) -> impl Iterator<Item = Update<'_>> {
+    pending.lines().filter_map(|line| {
+        let fields: Vec<&str> = line.split(' ').collect();
+        let [repository, name, version, file, location] = fields[..] else {
+            return None;
+        };
+        Some(Update { repository, name, version, file, location })
+    })
 }
 
 impl Update<'_> {
@@ -72,14 +109,18 @@ impl Update<'_> {
         if !self.file.contains(':') {
             old = old.replace(':', "_");
         }
-        let package = format!("{CACHE}/{old}");
-        if !Path::new(&package).exists() {
+        let packages = [
+            format!("{PACKAGES}/{}", old.trim_end_matches(".zst")),
+            format!("{PACKAGES}/{old}"),
+            format!("{CACHE}/{old}"),
+        ];
+        let Some(package) = packages.into_iter().find(|path| Path::new(path).exists()) else {
             return Ok(false);
-        }
+        };
 
         let _ = fs::remove_dir_all(WORK);
         fs::create_dir(WORK).context("creating the work directory")?;
-        let [delta, base, new, signature] =
+        let [delta, mut base, new, signature] =
             ["delta", "old.tar", "new.tar", "new.tar.sig"].map(|name| format!("{WORK}/{name}"));
         let source = format!("{DELTAS}/{}/{}", self.repository, self.file);
         let downloaded = Command::new("curl")
@@ -96,7 +137,11 @@ impl Update<'_> {
             return Ok(false);
         }
 
-        unpack(&[&package], &base)?;
+        if package.ends_with(".zst") {
+            unpack(&[&package], &base)?;
+        } else {
+            base = package;
+        }
         unpack(&["--long=31", "--mmap-dict", &format!("--patch-from={base}"), &delta], &new)?;
         run(Command::new("pacman-key").args(["--verify", &signature, &new]))?;
         let package = run(Command::new("pacman").args(["-Qp", &new]))?;
@@ -122,9 +167,9 @@ fn unpack(arguments: &[&str], destination: &str) -> Result<()> {
     Ok(())
 }
 
-fn pacman() -> Command {
+fn pacman(database: &str) -> Command {
     let mut command = Command::new("pacman");
-    command.args(["--dbpath", DATABASE, "--logfile", "/dev/null"]);
+    command.args(["--dbpath", database, "--logfile", "/dev/null"]);
     command
 }
 
