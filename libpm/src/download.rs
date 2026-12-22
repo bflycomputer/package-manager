@@ -28,6 +28,7 @@ const PACKAGES: &str = "/var/cache/pond-pm/pkg";
 const WORK: &str = "/var/cache/pond-pm/work";
 const MAX_SIZE: u64 = 1 << 30;
 pub(crate) const CONFIG: &str = "/usr/share/pond-pm/pacman.conf";
+const DOWNLOAD_CONFIG: &str = "/usr/share/pond-pm/pacman-download.conf";
 
 struct Update<'a> {
     repository: &'a str,
@@ -195,7 +196,7 @@ fn create(path: &str) -> Result<File> {
 
 fn pacman() -> Command {
     let mut command = Command::new("pacman");
-    command.args(["--dbpath", DATABASE, "--logfile", "/dev/null"]);
+    command.args(["--config", DOWNLOAD_CONFIG, "--dbpath", DATABASE, "--logfile", "/dev/null"]);
     command
 }
 
