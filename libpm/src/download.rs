@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::{self, File},
     os::unix::fs::symlink,
     panic::{catch_unwind, AssertUnwindSafe},
@@ -19,7 +19,7 @@ use ::nix::{
 };
 use anyhow::{ensure, Context, Result};
 
-use crate::delta::apply_delta;
+use crate::{delta::apply_delta, paru::lock};
 
 const DELTAS: &str = "https://repo.butterfly.so/deltas";
 const CACHE: &str = "/var/cache/pacman/pkg";
@@ -46,7 +46,10 @@ pub fn download_updates() -> Result<()> {
     let pending = run(pacman()
         .args(["--cachedir", CACHE, "--cachedir", PACKAGES, "-Su", "--noconfirm"])
         .args(["--print", "--print-format", "%r %n %v %f %l"]))?;
+    let locked = lock(Path::new("/var/lib/pacman"))?;
     let installed = run(pacman().arg("-Q"))?;
+    clean(&installed, &pending)?;
+    drop(locked);
     let installed: HashMap<&str, &str> =
         installed.lines().filter_map(|line| line.split_once(' ')).collect();
 
@@ -71,6 +74,33 @@ pub fn download_updates() -> Result<()> {
     let _ = fs::remove_dir_all(WORK);
     if !remaining.is_empty() {
         run(pacman().args(["--cachedir", PACKAGES, "-Swdd", "--noconfirm"]).args(remaining))?;
+    }
+    Ok(())
+}
+
+fn clean(installed: &str, pending: &str) -> Result<()> {
+    let pending = pending.lines().filter_map(|line| {
+        let mut fields = line.split(' ').skip(1);
+        Some(format!("{}-{}", fields.next()?, fields.next()?))
+    });
+    let kept: HashSet<String> = installed
+        .lines()
+        .map(|line| line.replace(' ', "-"))
+        .chain(pending)
+        .map(|package| package.replace(':', "_"))
+        .collect();
+    for entry in fs::read_dir(PACKAGES)? {
+        let entry = entry?;
+        let file = entry.file_name().to_string_lossy().replace(':', "_");
+        let package = file.split(".pkg.tar").next().and_then(|name| name.rsplit_once('-'));
+        if package.is_some_and(|(package, _)| kept.contains(package)) {
+            continue;
+        }
+        if entry.file_type()?.is_dir() {
+            fs::remove_dir_all(entry.path())?;
+        } else {
+            fs::remove_file(entry.path())?;
+        }
     }
     Ok(())
 }
