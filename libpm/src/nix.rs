@@ -108,6 +108,32 @@ fn gpu_is_current(link: &Path, name: &str) -> bool {
         .is_ok_and(|bundle| bundle.to_string_lossy().ends_with(&format!("-{name}")))
 }
 
+fn uses_gpu() -> Result<bool> {
+    let listing: serde_json::Value =
+        serde_json::from_slice(&profile(&["list", "--json"])?).context("parsing the Nix profile")?;
+    let packages = listing["elements"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .flat_map(|(_, element)| element["storePaths"].as_array().into_iter().flatten())
+        .filter_map(|path| path.as_str());
+    let output = Command::new("nix-store")
+        .args(["--query", "--requisites"])
+        .args(packages)
+        .stdin(Stdio::null())
+        .output()
+        .context("starting Nix")?;
+    ensure!(
+        output.status.success(),
+        "listing Nix dependencies failed ({}): {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    let dependencies = String::from_utf8_lossy(&output.stdout);
+    // Nix apps that use OpenGL or Vulkan depend on one of these.
+    Ok(dependencies.contains("-libglvnd-") || dependencies.contains("-vulkan-loader-"))
+}
+
 pub(crate) fn update_gpu() -> Result<()> {
     let library = fs::read_link("/usr/lib/libnvidia-ml.so.1").ok();
     let version = library
@@ -120,13 +146,7 @@ pub(crate) fn update_gpu() -> Result<()> {
         })
         .transpose()?;
     let name = format!("pond-nix-gpu-{}", version.unwrap_or("mesa"));
-    if gpu_is_current(Path::new(GPU_LINK), &name) {
-        return Ok(());
-    }
-
-    let listing: serde_json::Value =
-        serde_json::from_slice(&profile(&["list", "--json"])?).context("parsing the Nix profile")?;
-    if listing["elements"].as_object().is_none_or(|elements| elements.is_empty()) {
+    if gpu_is_current(Path::new(GPU_LINK), &name) || !uses_gpu()? {
         return Ok(());
     }
 
