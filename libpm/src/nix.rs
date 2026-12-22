@@ -124,6 +124,12 @@ pub(crate) fn update_gpu() -> Result<()> {
         return Ok(());
     }
 
+    let listing: serde_json::Value =
+        serde_json::from_slice(&profile(&["list", "--json"])?).context("parsing the Nix profile")?;
+    if listing["elements"].as_object().is_none_or(|elements| elements.is_empty()) {
+        return Ok(());
+    }
+
     let mut build = Command::new("pkexec");
     build
         .args(["pm-root", "nix"])
