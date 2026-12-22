@@ -368,6 +368,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!("{}", libpm::updates_available()?);
         return Ok(());
     }
+    if args == ["-d"] {
+        libpm::download_updates()?;
+        return Ok(());
+    }
+    if args == ["--list-rebuilt"] {
+        libpm::list_rebuilt()?;
+        return Ok(());
+    }
 
     let query = args.join(" ");
     let mut model = Model::new(query);
