@@ -1,9 +1,4 @@
-use std::{
-    fs, io,
-    path::Path,
-    process::{Command, ExitStatus},
-    thread,
-};
+use std::{fs, path::Path, process::Command, thread};
 
 use anyhow::{anyhow, bail, Context, Result};
 
@@ -22,12 +17,9 @@ pub fn updates_available() -> Result<bool> {
     }
 }
 
-pub fn update(
-    list_rebuilt: impl FnOnce() -> io::Result<ExitStatus> + Send,
-) -> Result<bool> {
+pub fn update() -> Result<bool> {
     let (paru, flatpak, nix) = thread::scope(|scope| {
-        let paru = scope
-            .spawn(|| crate::paru::update(list_rebuilt).and_then(|()| crate::nix::update_gpu()));
+        let paru = scope.spawn(|| crate::paru::update().and_then(|()| crate::nix::update_gpu()));
         let flatpak = crate::flatpak::update();
         let nix = crate::nix::update();
         let paru = paru

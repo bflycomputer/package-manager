@@ -2,16 +2,38 @@
 set -u
 umask 022
 case "$1" in
-  pacman | nix | pm) ;;
+  pacman | nix | list-rebuilt) ;;
   *) exit 2 ;;
 esac
+list_rebuilt() {
+  packages=/var/cache/pond-pm/pkg
+  pacman -Sy || return
+  pending=$(pacman -Su --noconfirm --print --print-format %f) || return
+  set --
+  for file in $pending; do
+    [ -e "$packages/${file%.zst}" ] && set -- "$@" "$packages/${file%.zst}"
+  done
+  scratch=$(mktemp -d) || return
+  index=$scratch/pond-delta.db.tar
+  if [ $# -eq 0 ] || ! repo-add --quiet "$index" "$@"; then
+    head -c 10240 /dev/zero > "$index"
+  fi
+  cp "$index" /var/lib/pacman/sync/pond-delta.db
+  listed=$?
+  rm -rf "$scratch"
+  return $listed
+}
 # pkexec supplies the caller's UID so separate requests can share one ticket.
 ticket=/run/pond-pm/$PKEXEC_UID
 mkdir -p /run/pond-pm
 touch "$ticket"
 command=$1
 shift
-"/usr/bin/$command" "$@"
+if [ "$command" = list-rebuilt ]; then
+  list_rebuilt
+else
+  "/usr/bin/$command" "$@"
+fi
 status=$?
 # Give the caller the full window again after a long package operation.
 touch "$ticket"

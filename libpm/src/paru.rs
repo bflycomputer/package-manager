@@ -83,9 +83,13 @@ pub(crate) fn lock(database: &Path) -> Result<File> {
     Ok(lock)
 }
 
-pub(crate) fn update(list_rebuilt: impl FnOnce() -> io::Result<ExitStatus>) -> Result<()> {
+pub(crate) fn update() -> Result<()> {
     let _lock = lock(Path::new("/var/lib/pacman"))?;
-    let listed = list_rebuilt().context("listing the rebuilt packages")?;
+    let listed = Command::new("pkexec")
+        .args(["pm-root", "list-rebuilt"])
+        .stdin(Stdio::null())
+        .status()
+        .context("listing the rebuilt packages")?;
     if !listed.success() {
         bail!("listing the rebuilt packages failed ({listed})");
     }

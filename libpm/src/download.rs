@@ -23,7 +23,6 @@ use crate::delta::apply_delta;
 
 const DELTAS: &str = "https://repo.butterfly.so/deltas";
 const CACHE: &str = "/var/cache/pacman/pkg";
-const SYSTEM_DATABASE: &str = "/var/lib/pacman";
 const DATABASE: &str = "/var/cache/pond-pm/db";
 const PACKAGES: &str = "/var/cache/pond-pm/pkg";
 const WORK: &str = "/var/cache/pond-pm/work";
@@ -35,80 +34,45 @@ struct Update<'a> {
     name: &'a str,
     version: &'a str,
     file: &'a str,
-    location: &'a str,
 }
 
 pub fn download_updates() -> Result<()> {
     fs::create_dir_all(DATABASE).context("creating the update database")?;
     fs::create_dir_all(PACKAGES).context("creating the update cache")?;
     let _ = fs::remove_file(format!("{DATABASE}/db.lck"));
-    let _ = symlink(format!("{SYSTEM_DATABASE}/local"), format!("{DATABASE}/local"));
+    let _ = symlink("/var/lib/pacman/local", format!("{DATABASE}/local"));
 
-    let pending = refresh(DATABASE)?;
-    let installed = run(pacman(DATABASE).arg("-Q"))?;
+    run(pacman().arg("-Sy"))?;
+    let pending = run(pacman()
+        .args(["--cachedir", CACHE, "--cachedir", PACKAGES, "-Su", "--noconfirm"])
+        .args(["--print", "--print-format", "%r %n %v %f %l"]))?;
+    let installed = run(pacman().arg("-Q"))?;
     let installed: HashMap<&str, &str> =
         installed.lines().filter_map(|line| line.split_once(' ')).collect();
 
     let mut remaining = Vec::new();
-    for update in updates(&pending) {
-        if update.location.starts_with("file:") || Path::new(&update.rebuilt()).exists() {
+    for line in pending.lines() {
+        let fields: Vec<&str> = line.split(' ').collect();
+        let [repository, name, version, file, location] = fields[..] else {
+            continue;
+        };
+        let update = Update { repository, name, version, file };
+        if location.starts_with("file:") || Path::new(&update.rebuilt()).exists() {
             continue;
         }
-        let rebuilt =
-            installed.get(update.name).map_or(Ok(false), |version| update.rebuild(version));
+        let rebuilt = installed.get(name).map_or(Ok(false), |version| update.rebuild(version));
         if let Err(error) = &rebuilt {
-            eprintln!("{}: {error:#}", update.name);
+            eprintln!("{name}: {error:#}");
         }
         if !rebuilt.unwrap_or(false) {
-            remaining.push(format!("{}/{}", update.repository, update.name));
+            remaining.push(format!("{repository}/{name}"));
         }
     }
     let _ = fs::remove_dir_all(WORK);
     if !remaining.is_empty() {
-        run(pacman(DATABASE)
-            .args(["--cachedir", PACKAGES, "-Swdd", "--noconfirm"])
-            .args(remaining))?;
+        run(pacman().args(["--cachedir", PACKAGES, "-Swdd", "--noconfirm"]).args(remaining))?;
     }
     Ok(())
-}
-
-pub fn list_rebuilt() -> Result<()> {
-    fs::create_dir_all(PACKAGES).context("creating the update cache")?;
-    let pending = refresh(SYSTEM_DATABASE)?;
-    let rebuilt: Vec<String> = updates(&pending)
-        .map(|update| update.rebuilt())
-        .filter(|path| Path::new(path).exists())
-        .collect();
-
-    let scratch = tempfile::tempdir()?;
-    let index = scratch.path().join("pond-delta.db.tar");
-    fs::write(&index, [0; 10240])?;
-    if !rebuilt.is_empty() {
-        if let Err(error) = run(Command::new("repo-add").arg(&index).args(rebuilt)) {
-            eprintln!("ignoring the rebuilt packages: {error:#}");
-            fs::write(&index, [0; 10240])?;
-        }
-    }
-    fs::copy(&index, format!("{SYSTEM_DATABASE}/sync/pond-delta.db"))
-        .context("listing the rebuilt packages")?;
-    Ok(())
-}
-
-fn refresh(database: &str) -> Result<String> {
-    run(pacman(database).arg("-Sy"))?;
-    run(pacman(database)
-        .args(["--cachedir", CACHE, "--cachedir", PACKAGES, "-Su", "--noconfirm"])
-        .args(["--print", "--print-format", "%r %n %v %f %l"]))
-}
-
-fn updates(pending: &str) -> impl Iterator<Item = Update<'_>> {
-    pending.lines().filter_map(|line| {
-        let fields: Vec<&str> = line.split(' ').collect();
-        let [repository, name, version, file, location] = fields[..] else {
-            return None;
-        };
-        Some(Update { repository, name, version, file, location })
-    })
 }
 
 impl Update<'_> {
@@ -199,9 +163,9 @@ fn create(path: &str) -> Result<File> {
     Ok(File::options().read(true).write(true).create_new(true).open(path)?)
 }
 
-fn pacman(database: &str) -> Command {
+fn pacman() -> Command {
     let mut command = Command::new("pacman");
-    command.args(["--dbpath", database, "--logfile", "/dev/null"]);
+    command.args(["--dbpath", DATABASE, "--logfile", "/dev/null"]);
     command
 }
 
