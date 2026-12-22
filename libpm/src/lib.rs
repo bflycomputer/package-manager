@@ -1,5 +1,6 @@
 //! Package management library.
 
+mod delta;
 mod download;
 mod flatpak;
 mod install_status;

@@ -2,11 +2,24 @@ use std::{
     collections::HashMap,
     fs::{self, File},
     os::unix::fs::symlink,
+    panic::{catch_unwind, AssertUnwindSafe},
     path::Path,
     process::{Command, Stdio},
 };
 
+use ::nix::{
+    libc::_exit,
+    sched::{unshare, CloneFlags},
+    sys::{
+        prctl::set_no_new_privs,
+        resource::{setrlimit, Resource},
+        wait::{waitpid, WaitStatus},
+    },
+    unistd::{fork, setgid, setgroups, setuid, ForkResult, User},
+};
 use anyhow::{ensure, Context, Result};
+
+use crate::delta::apply_delta;
 
 const DELTAS: &str = "https://repo.butterfly.so/deltas";
 const CACHE: &str = "/var/cache/pacman/pkg";
@@ -138,11 +151,13 @@ impl Update<'_> {
         }
 
         if package.ends_with(".zst") {
-            unpack(&[&package], &base)?;
+            let (package, unpacked) = (File::open(&package)?, create(&base)?);
+            sandboxed(|| Ok(zstd::stream::copy_decode(package, unpacked)?))?;
         } else {
             base = package;
         }
-        unpack(&["--long=31", "--mmap-dict", &format!("--patch-from={base}"), &delta], &new)?;
+        let (old, patch, rebuilt) = (File::open(&base)?, File::open(&delta)?, create(&new)?);
+        sandboxed(|| apply_delta(&old, &patch, &rebuilt))?;
         run(Command::new("pacman-key").args(["--verify", &signature, &new]))?;
         let package = run(Command::new("pacman").args(["-Qp", &new]))?;
         ensure!(
@@ -157,14 +172,31 @@ impl Update<'_> {
     }
 }
 
-fn unpack(arguments: &[&str], destination: &str) -> Result<()> {
-    run(Command::new("prlimit")
-        .arg(format!("--fsize={MAX_SIZE}"))
-        .args(["unshare", "--net", "setpriv", "--reuid=alpm", "--regid=alpm"])
-        .args(["--clear-groups", "--no-new-privs", "--inh-caps=-all", "zstd", "-dqc"])
-        .args(arguments)
-        .stdout(File::create(destination)?))?;
-    Ok(())
+fn sandboxed(work: impl FnOnce() -> Result<()>) -> Result<()> {
+    let user = User::from_name("alpm")?.context("the alpm user is missing")?;
+    // SAFETY: only call this while the process has a single thread.
+    if let ForkResult::Parent { child } = unsafe { fork()? } {
+        let status = waitpid(child, None)?;
+        ensure!(status == WaitStatus::Exited(child, 0), "the sandbox failed ({status:?})");
+        return Ok(());
+    }
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        setrlimit(Resource::RLIMIT_FSIZE, MAX_SIZE, MAX_SIZE)?;
+        unshare(CloneFlags::CLONE_NEWNET)?;
+        set_no_new_privs()?;
+        setgroups(&[])?;
+        setgid(user.gid)?;
+        setuid(user.uid)?;
+        work()
+    }));
+    if let Ok(Err(error)) = &result {
+        eprintln!("{error:#}");
+    }
+    unsafe { _exit(i32::from(!matches!(result, Ok(Ok(()))))) }
+}
+
+fn create(path: &str) -> Result<File> {
+    Ok(File::options().read(true).write(true).create_new(true).open(path)?)
 }
 
 fn pacman(database: &str) -> Command {

@@ -1428,9 +1428,11 @@ dependencies = [
  "libflatpak",
  "memmap2",
  "milli",
+ "nix",
  "serde",
  "serde_json",
  "tempfile",
+ "zstd",
 ]
 
 [[package]]
