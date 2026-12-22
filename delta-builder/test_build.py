@@ -9,6 +9,7 @@ import tempfile
 import time
 import unittest
 from compression import zstd
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -81,7 +82,8 @@ class BuildTests(unittest.TestCase):
             files[build.location(repository, f"{repository}.db")] = database
         with tempfile.TemporaryDirectory() as temporary, patch.object(build, "fetch", files.get):
             output = Path(temporary) / "out"
-            results = build.build_shard(0, 1, output)
+            with redirect_stdout(io.StringIO()):
+                results = build.build_shard(0, 1, output)
             written = {
                 path.relative_to(output).as_posix(): path.stat().st_size
                 for path in output.rglob("*.bsdiff")
