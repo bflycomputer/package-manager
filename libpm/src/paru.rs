@@ -96,7 +96,10 @@ pub(crate) fn update() -> Result<()> {
     let status = Command::new("paru")
         .args([
             "--config",
-            crate::download::CONFIG,
+            "/run/pond-pm/pacman.conf",
+            // Lets an update that was interrupted after moving the kernel finish.
+            "--overwrite",
+            "usr/lib/modules/*-pond*/*",
             "--aururl",
             VAUR_URL,
             "--sudo",

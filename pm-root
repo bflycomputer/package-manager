@@ -23,6 +23,20 @@ list_rebuilt() {
   rm -rf "$scratch"
   return $listed
 }
+kernel_prepared() {
+  ready=/var/lib/pond-pm/kernel/ready
+  custom='^[^#]*(fallback|_(config|options|uki)=)'
+  kernel=$(echo "$pending" | grep '^linux-pond') && [ -e "$ready" ] || return
+  ! echo "$kernel" | grep -qvxFf "$ready" || return
+  ! pacman -Qq dkms >/dev/null 2>&1 || return
+  ! grep -qE "$custom" /etc/mkinitcpio.d/linux-pond*.preset || return
+  [ -z "$(find /etc/mkinitcpio* /boot/initramfs-* -newer "$ready")" ]
+}
+choose_config() {
+  config=pacman.conf
+  kernel_prepared && config=kernel/pacman.conf
+  ln -sf "/usr/share/pond-pm/$config" /run/pond-pm/pacman.conf
+}
 # pkexec supplies the caller's UID so separate requests can share one ticket.
 ticket=/run/pond-pm/$PKEXEC_UID
 mkdir -p /run/pond-pm
@@ -30,7 +44,7 @@ touch "$ticket"
 command=$1
 shift
 if [ "$command" = list-rebuilt ]; then
-  list_rebuilt
+  list_rebuilt && choose_config
 else
   "/usr/bin/$command" "$@"
 fi

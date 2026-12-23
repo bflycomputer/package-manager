@@ -11,16 +11,16 @@ use anyhow::{ensure, Context, Result};
 use crate::download::{run, CACHE, PACKAGES};
 
 // Must be on the same subvolume as /usr and /boot, so pm -u can move the files instantly.
-const PREPARED: &str = "/var/lib/pond-pm/kernels";
+const PREPARED: &str = "/var/lib/pond-pm/kernel";
 
-pub(crate) fn prepare_kernels(files: &[&str]) -> Result<()> {
+pub(crate) fn prepare_kernel(files: &[&str]) -> Result<()> {
     let list = files.join("\n");
     let ready = format!("{PREPARED}/ready");
     if fs::read_to_string(&ready).is_ok_and(|prepared| prepared == list) {
         return Ok(());
     }
     if Path::new(PREPARED).exists() {
-        fs::remove_dir_all(PREPARED).context("removing the old prepared kernels")?;
+        fs::remove_dir_all(PREPARED).context("removing the old prepared kernel")?;
     }
     if files.is_empty() {
         return Ok(());

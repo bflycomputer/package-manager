@@ -1,0 +1,10 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = linux-pond*
+
+[Action]
+Description = Removing the prepared kernel folder...
+When = PostTransaction
+Exec = /usr/bin/rm -rf /var/lib/pond-pm/kernel

@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+cd /var/lib/pond-pm/kernel
+[ -e ready ]
+for folder in usr/lib/modules/*; do
+  [ -d "$folder" ] || continue
+  rm -rf "/$folder"
+  mv "$folder" /usr/lib/modules/
+done
+sync -f /usr/lib/modules
+find boot -type f -exec mv -ft /boot {} +
+sync -f /boot
