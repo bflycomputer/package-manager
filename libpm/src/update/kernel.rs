@@ -8,7 +8,7 @@ use std::{
 
 use anyhow::{ensure, Context, Result};
 
-use super::download::{run, CACHE, PACKAGES};
+use super::sync::{run, CACHE, PACKAGES};
 
 // Must be on the same subvolume as /usr and /boot, so pm -u can move the files instantly.
 const PREPARED: &str = "/var/lib/pond-pm/kernel";

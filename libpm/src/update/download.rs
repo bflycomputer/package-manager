@@ -1,7 +1,6 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fs::{self, File},
-    os::unix::fs::symlink,
     panic::{catch_unwind, AssertUnwindSafe},
     path::Path,
     process::{Command, Stdio},
@@ -19,16 +18,13 @@ use ::nix::{
 };
 use anyhow::{ensure, Context, Result};
 
-use super::{delta::apply_delta, kernel::prepare_kernel};
-use crate::managers::paru::lock;
+use super::{
+    delta::apply_delta,
+    sync::{pacman, run, CACHE, PACKAGES, WORK},
+};
 
 const DELTAS: &str = "https://repo.butterfly.so/deltas";
-pub(crate) const CACHE: &str = "/var/cache/pacman/pkg";
-const DATABASE: &str = "/var/cache/pond-pm/db";
-pub(crate) const PACKAGES: &str = "/var/cache/pond-pm/pkg";
-const WORK: &str = "/var/cache/pond-pm/work";
 const MAX_SIZE: u64 = 1 << 30;
-const DOWNLOAD_CONFIG: &str = "/usr/share/pond-pm/pacman/download.conf";
 
 struct Update<'a> {
     repository: &'a str,
@@ -37,80 +33,36 @@ struct Update<'a> {
     file: &'a str,
 }
 
-pub fn download_updates() -> Result<()> {
-    fs::create_dir_all(DATABASE).context("creating the update database")?;
-    fs::create_dir_all(PACKAGES).context("creating the update cache")?;
-    let _ = fs::remove_file(format!("{DATABASE}/db.lck"));
-    let _ = symlink("/var/lib/pacman/local", format!("{DATABASE}/local"));
-
-    run(pacman().arg("-Sy"))?;
-    let pending = run(pacman()
-        .args(["--cachedir", CACHE, "--cachedir", PACKAGES, "-Su", "--noconfirm"])
-        .args(["--print", "--print-format", "%r %n %v %f %l"]))?;
-    let locked = lock(Path::new("/var/lib/pacman"))?;
-    let installed = run(pacman().arg("-Q"))?;
-    clean(&installed, &pending)?;
-    drop(locked);
+pub(super) fn download(pending: &str, installed: &str) -> Result<Vec<String>> {
     let installed: HashMap<&str, &str> =
         installed.lines().filter_map(|line| line.split_once(' ')).collect();
 
     let mut remaining = Vec::new();
-    let mut kernel = Vec::new();
+    let mut rebuilt = Vec::new();
     for line in pending.lines() {
         let fields: Vec<&str> = line.split(' ').collect();
         let [repository, name, version, file, location] = fields[..] else {
             continue;
         };
-        if repository == "pond" && name.starts_with("linux-pond") && !installed.contains_key("dkms") {
-            kernel.push(file);
-        }
         let update = Update { repository, name, version, file };
-        if location.starts_with("file:") || Path::new(&update.rebuilt()).exists() {
-            continue;
+        if !location.starts_with("file:") && !Path::new(&update.rebuilt()).exists() {
+            let result = installed.get(name).map_or(Ok(false), |version| update.rebuild(version));
+            if let Err(error) = &result {
+                eprintln!("{name}: {error:#}");
+            }
+            if !result.unwrap_or(false) {
+                remaining.push(format!("{repository}/{name}"));
+            }
         }
-        let rebuilt = installed.get(name).map_or(Ok(false), |version| update.rebuild(version));
-        if let Err(error) = &rebuilt {
-            eprintln!("{name}: {error:#}");
-        }
-        if !rebuilt.unwrap_or(false) {
-            remaining.push(format!("{repository}/{name}"));
+        if Path::new(&update.rebuilt()).exists() {
+            rebuilt.push(update.rebuilt());
         }
     }
     let _ = fs::remove_dir_all(WORK);
     if !remaining.is_empty() {
         run(pacman().args(["--cachedir", PACKAGES, "-Swdd", "--noconfirm"]).args(remaining))?;
     }
-    if let Err(error) = prepare_kernel(&kernel) {
-        eprintln!("preparing the kernel: {error:#}");
-    }
-    Ok(())
-}
-
-fn clean(installed: &str, pending: &str) -> Result<()> {
-    let pending = pending.lines().filter_map(|line| {
-        let mut fields = line.split(' ').skip(1);
-        Some(format!("{}-{}", fields.next()?, fields.next()?))
-    });
-    let kept: HashSet<String> = installed
-        .lines()
-        .map(|line| line.replace(' ', "-"))
-        .chain(pending)
-        .map(|package| package.replace(':', "_"))
-        .collect();
-    for entry in fs::read_dir(PACKAGES)? {
-        let entry = entry?;
-        let file = entry.file_name().to_string_lossy().replace(':', "_");
-        let package = file.split(".pkg.tar").next().and_then(|name| name.rsplit_once('-'));
-        if package.is_some_and(|(package, _)| kept.contains(package)) {
-            continue;
-        }
-        if entry.file_type()?.is_dir() {
-            fs::remove_dir_all(entry.path())?;
-        } else {
-            fs::remove_file(entry.path())?;
-        }
-    }
-    Ok(())
+    Ok(rebuilt)
 }
 
 impl Update<'_> {
@@ -199,23 +151,4 @@ fn sandboxed(work: impl FnOnce() -> Result<()>) -> Result<()> {
 
 fn create(path: &str) -> Result<File> {
     Ok(File::options().read(true).write(true).create_new(true).open(path)?)
-}
-
-fn pacman() -> Command {
-    let mut command = Command::new("pacman");
-    command.args(["--config", DOWNLOAD_CONFIG, "--dbpath", DATABASE, "--logfile", "/dev/null"]);
-    command
-}
-
-pub(crate) fn run(command: &mut Command) -> Result<String> {
-    let program = command.get_program().to_string_lossy().into_owned();
-    let output =
-        command.stdin(Stdio::null()).output().with_context(|| format!("starting {program}"))?;
-    ensure!(
-        output.status.success(),
-        "{program} failed ({}): {}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr).trim()
-    );
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }

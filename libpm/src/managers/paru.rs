@@ -5,9 +5,9 @@ use std::{
     process::{Command, ExitStatus, Stdio},
 };
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 
-use crate::InstallOutcome;
+use crate::{update::sync::STAGED, InstallOutcome};
 
 const VAUR_URL: &str = "https://vaur.butterfly.so";
 
@@ -85,18 +85,23 @@ pub(crate) fn lock(database: &Path) -> Result<File> {
 
 pub(crate) fn update() -> Result<()> {
     let _lock = lock(Path::new("/var/lib/pacman"))?;
-    let listed = Command::new("pkexec")
-        .args(["pm-root", "list-rebuilt"])
+    ensure!(Path::new(STAGED).exists(), "nothing is staged yet, sync first");
+    let loaded = Command::new("pkexec")
+        .args(["pm-root", "load-staged"])
         .stdin(Stdio::null())
         .status()
-        .context("listing the rebuilt packages")?;
-    if !listed.success() {
-        bail!("listing the rebuilt packages failed ({listed})");
-    }
+        .context("loading the staged update")?;
+    ensure!(loaded.success(), "loading the staged update failed ({loaded})");
+    let kernel = Command::new("/usr/share/pond-pm/pacman/kernel/prepared").status();
+    let config = if kernel.is_ok_and(|prepared| prepared.success()) {
+        "/usr/share/pond-pm/pacman/kernel/upgrade.conf"
+    } else {
+        "/usr/share/pond-pm/pacman/upgrade.conf"
+    };
     let status = Command::new("paru")
         .args([
             "--config",
-            "/run/pond-pm/pacman.conf",
+            config,
             // Lets an update that was interrupted after moving the kernel finish.
             "--overwrite",
             "usr/lib/modules/*-pond*/*",

@@ -1,6 +1,7 @@
 mod delta;
-pub(crate) mod download;
+mod download;
 mod kernel;
+pub(crate) mod sync;
 
 use std::{fs, path::Path, process::Command, thread};
 

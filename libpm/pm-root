@@ -2,40 +2,16 @@
 set -u
 umask 022
 case "$1" in
-  pacman | nix | list-rebuilt) ;;
+  pacman | nix | pm | load-staged) ;;
   *) exit 2 ;;
 esac
-list_rebuilt() {
-  packages=/var/cache/pond-pm/pkg
-  pacman -Sy || return
-  pending=$(pacman -Su --noconfirm --print --print-format %f) || return
-  set --
-  for file in $pending; do
-    [ -e "$packages/${file%.zst}" ] && set -- "$@" "$packages/${file%.zst}"
+load_staged() {
+  cd /var/cache/pond-pm/staged || return
+  for list in *; do
+    new=/var/lib/pacman/sync/$list
+    [ "$new" -nt "$list" ] && continue
+    cp -p "$list" "$new.part" && mv "$new.part" "$new" || return
   done
-  scratch=$(mktemp -d) || return
-  index=$scratch/pond-delta.db.tar
-  if [ $# -eq 0 ] || ! repo-add --quiet "$index" "$@"; then
-    head -c 10240 /dev/zero > "$index"
-  fi
-  cp "$index" /var/lib/pacman/sync/pond-delta.db
-  listed=$?
-  rm -rf "$scratch"
-  return $listed
-}
-kernel_prepared() {
-  ready=/var/lib/pond-pm/kernel/ready
-  custom='^[^#]*(fallback|_(config|options|uki)=)'
-  kernel=$(echo "$pending" | grep '^linux-pond') && [ -e "$ready" ] || return
-  ! echo "$kernel" | grep -qvxFf "$ready" || return
-  ! pacman -Qq dkms >/dev/null 2>&1 || return
-  ! grep -qE "$custom" /etc/mkinitcpio.d/linux-pond*.preset || return
-  [ -z "$(find /etc/mkinitcpio* /boot/initramfs-* -newer "$ready")" ]
-}
-choose_config() {
-  config=upgrade.conf
-  kernel_prepared && config=kernel/upgrade.conf
-  ln -sf "/usr/share/pond-pm/pacman/$config" /run/pond-pm/pacman.conf
 }
 # pkexec supplies the caller's UID so separate requests can share one ticket.
 ticket=/run/pond-pm/$PKEXEC_UID
@@ -43,8 +19,8 @@ mkdir -p /run/pond-pm
 touch "$ticket"
 command=$1
 shift
-if [ "$command" = list-rebuilt ]; then
-  list_rebuilt && choose_config
+if [ "$command" = load-staged ]; then
+  load_staged
 else
   "/usr/bin/$command" "$@"
 fi
