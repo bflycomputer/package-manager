@@ -1,5 +1,5 @@
 [Unit]
-Description=Download Pond updates in the background
+Description=Prepare Pond updates in the background
 
 [Timer]
 OnBootSec=45min

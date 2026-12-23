@@ -1,12 +1,14 @@
 use std::collections::HashMap;
 use std::error::Error;
 use std::io;
+use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
 
 use image::{imageops, DynamicImage};
 use libpm::{App as Package, Catalog, InstallOutcome, Installed};
+use nix::unistd::geteuid;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::{prelude::*, widgets::*, DefaultTerminal};
 use ratatui_image::picker::{Picker, ProtocolType};
@@ -356,9 +358,26 @@ impl Model {
     }
 }
 
+fn sync() -> Result<(), Box<dyn Error>> {
+    if geteuid().is_root() {
+        return Ok(libpm::sync()?);
+    }
+    let status = Command::new("pkexec").args(["pm-root", "pm", "-s"]).status()?;
+    if !status.success() {
+        return Err(format!("syncing updates failed ({status})").into());
+    }
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    if args == ["-u"] {
+    if args == ["-s"] || args == ["-su"] {
+        sync()?;
+    }
+    if args == ["-s"] {
+        return Ok(());
+    }
+    if args == ["-u"] || args == ["-su"] {
         if libpm::update()? {
             std::process::exit(2);
         }
@@ -366,10 +385,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     if args == ["-a"] {
         println!("{}", libpm::updates_available()?);
-        return Ok(());
-    }
-    if args == ["-d"] {
-        libpm::download_updates()?;
         return Ok(());
     }
 
