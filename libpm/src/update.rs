@@ -7,7 +7,7 @@ use std::{fs, path::Path, process::Command, thread};
 
 use anyhow::{anyhow, bail, Context, Result};
 
-use crate::managers::{flatpak, nix, paru};
+use crate::managers::{nix, paru};
 
 pub fn updates_available() -> Result<bool> {
     let output = Command::new("checkupdates")
@@ -25,17 +25,16 @@ pub fn updates_available() -> Result<bool> {
 }
 
 pub fn update() -> Result<bool> {
-    let (paru, flatpak, nix) = thread::scope(|scope| {
+    let (paru, nix) = thread::scope(|scope| {
         let paru = scope.spawn(|| paru::update().and_then(|()| nix::update_gpu()));
-        let flatpak = flatpak::update();
         let nix = nix::update();
         let paru = paru
             .join()
             .unwrap_or_else(|_| Err(anyhow!("Paru update worker panicked")));
-        (paru, flatpak, nix)
+        (paru, nix)
     });
 
-    let failures: Vec<String> = [("Paru", paru), ("Flatpak", flatpak), ("Nix", nix)]
+    let failures: Vec<String> = [("Paru", paru), ("Nix", nix)]
         .into_iter()
         .filter_map(|(source, result)| Some(format!("{source} update failed: {:#}", result.err()?)))
         .collect();

@@ -9,7 +9,7 @@ use std::{
 use anyhow::{ensure, Context, Result};
 
 use super::{download::download, kernel::prepare_kernel};
-use crate::managers::paru::lock;
+use crate::managers::{flatpak, paru::lock};
 
 pub(super) const CACHE: &str = "/var/cache/pacman/pkg";
 const DATABASE: &str = "/var/cache/pond-pm/db";
@@ -19,6 +19,12 @@ pub(super) const WORK: &str = "/var/cache/pond-pm/work";
 const DOWNLOAD_CONFIG: &str = "/usr/share/pond-pm/pacman/download.conf";
 
 pub fn sync() -> Result<()> {
+    let packages = sync_packages();
+    let flatpaks = flatpak::update();
+    packages.and(flatpaks)
+}
+
+fn sync_packages() -> Result<()> {
     fs::create_dir_all(DATABASE).context("creating the update database")?;
     fs::create_dir_all(PACKAGES).context("creating the update cache")?;
     let _syncing = lock(Path::new(PACKAGES))?;
