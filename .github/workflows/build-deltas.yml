@@ -56,3 +56,22 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
           compression-level: 0
+
+  publish:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    environment: publisher
+    permissions:
+      actions: read
+
+    steps:
+      - name: Start publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISHER_TOKEN: ${{ secrets.PUBLISHER_TOKEN }}
+        run: |
+          built=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq .total_count)
+          if [ "$built" -gt 0 ]; then
+            GH_TOKEN=$PUBLISHER_TOKEN gh workflow run publish-deltas.yml --repo bflycomputer/pond-publisher --ref main
+          fi
