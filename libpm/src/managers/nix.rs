@@ -12,7 +12,7 @@ const NIXPKGS: &str = "nixpkgs";
 const EXPERIMENTAL_FEATURES: &str = "nix-command flakes";
 // libcurl 8.24.0 can hang when Nix resumes an HTTP/2 download (curl/curl#24411).
 const DOWNLOAD_OPTIONS: [&str; 3] = ["--option", "http2", "false"];
-const GPU: &str = include_str!("../../gpu.nix");
+const GPU: &str = include_str!("../../nix/gpu.nix");
 const GPU_LINK: &str = "/var/lib/pond/gpu";
 
 pub(crate) fn install(package: &str) -> Result<InstallOutcome> {

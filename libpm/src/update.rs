@@ -1,6 +1,12 @@
+mod delta;
+pub(crate) mod download;
+mod kernel;
+
 use std::{fs, path::Path, process::Command, thread};
 
 use anyhow::{anyhow, bail, Context, Result};
+
+use crate::managers::{flatpak, nix, paru};
 
 pub fn updates_available() -> Result<bool> {
     let output = Command::new("checkupdates")
@@ -19,9 +25,9 @@ pub fn updates_available() -> Result<bool> {
 
 pub fn update() -> Result<bool> {
     let (paru, flatpak, nix) = thread::scope(|scope| {
-        let paru = scope.spawn(|| crate::paru::update().and_then(|()| crate::nix::update_gpu()));
-        let flatpak = crate::flatpak::update();
-        let nix = crate::nix::update();
+        let paru = scope.spawn(|| paru::update().and_then(|()| nix::update_gpu()));
+        let flatpak = flatpak::update();
+        let nix = nix::update();
         let paru = paru
             .join()
             .unwrap_or_else(|_| Err(anyhow!("Paru update worker panicked")));

@@ -7,5 +7,5 @@ Target = linux-pond*
 [Action]
 Description = Moving the prepared kernel into place...
 When = PreTransaction
-Exec = /usr/share/pond-pm/kernel/install
+Exec = /usr/share/pond-pm/pacman/kernel/install
 AbortOnFail

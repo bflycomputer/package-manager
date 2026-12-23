@@ -19,7 +19,8 @@ use ::nix::{
 };
 use anyhow::{ensure, Context, Result};
 
-use crate::{delta::apply_delta, kernel::prepare_kernel, paru::lock};
+use super::{delta::apply_delta, kernel::prepare_kernel};
+use crate::managers::paru::lock;
 
 const DELTAS: &str = "https://repo.butterfly.so/deltas";
 pub(crate) const CACHE: &str = "/var/cache/pacman/pkg";
@@ -27,7 +28,7 @@ const DATABASE: &str = "/var/cache/pond-pm/db";
 pub(crate) const PACKAGES: &str = "/var/cache/pond-pm/pkg";
 const WORK: &str = "/var/cache/pond-pm/work";
 const MAX_SIZE: u64 = 1 << 30;
-const DOWNLOAD_CONFIG: &str = "/usr/share/pond-pm/pacman-download.conf";
+const DOWNLOAD_CONFIG: &str = "/usr/share/pond-pm/pacman/download.conf";
 
 struct Update<'a> {
     repository: &'a str,

@@ -16,7 +16,7 @@ fn install_rejects_an_unknown_app_id() {
 #[test]
 fn pm_root_rejects_commands_other_than_pacman_and_nix() {
     let status = std::process::Command::new("sh")
-        .args([concat!(env!("CARGO_MANIFEST_DIR"), "/../pm-root"), "id"])
+        .args([concat!(env!("CARGO_MANIFEST_DIR"), "/pm-root"), "id"])
         .env("PKEXEC_UID", "0")
         .status()
         .expect("sh should start");

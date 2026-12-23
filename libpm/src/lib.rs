@@ -1,20 +1,16 @@
 //! Package management library.
 
-mod delta;
-mod download;
-mod flatpak;
 mod install_status;
-mod kernel;
-mod nix;
-mod paru;
+mod managers;
 mod search;
 mod update;
 
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 
-pub use download::download_updates;
-pub use update::{update, updates_available};
+pub use update::{download::download_updates, update, updates_available};
+
+use managers::{flatpak, nix, paru};
 
 const CATALOG: &[u8] = include_bytes!("../../catalog.json");
 

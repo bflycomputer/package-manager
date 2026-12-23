@@ -33,9 +33,9 @@ kernel_prepared() {
   [ -z "$(find /etc/mkinitcpio* /boot/initramfs-* -newer "$ready")" ]
 }
 choose_config() {
-  config=pacman.conf
-  kernel_prepared && config=kernel/pacman.conf
-  ln -sf "/usr/share/pond-pm/$config" /run/pond-pm/pacman.conf
+  config=upgrade.conf
+  kernel_prepared && config=kernel/upgrade.conf
+  ln -sf "/usr/share/pond-pm/pacman/$config" /run/pond-pm/pacman.conf
 }
 # pkexec supplies the caller's UID so separate requests can share one ticket.
 ticket=/run/pond-pm/$PKEXEC_UID
