@@ -19,12 +19,12 @@ use ::nix::{
 };
 use anyhow::{ensure, Context, Result};
 
-use crate::{delta::apply_delta, paru::lock};
+use crate::{delta::apply_delta, kernels::prepare_kernels, paru::lock};
 
 const DELTAS: &str = "https://repo.butterfly.so/deltas";
-const CACHE: &str = "/var/cache/pacman/pkg";
+pub(crate) const CACHE: &str = "/var/cache/pacman/pkg";
 const DATABASE: &str = "/var/cache/pond-pm/db";
-const PACKAGES: &str = "/var/cache/pond-pm/pkg";
+pub(crate) const PACKAGES: &str = "/var/cache/pond-pm/pkg";
 const WORK: &str = "/var/cache/pond-pm/work";
 const MAX_SIZE: u64 = 1 << 30;
 pub(crate) const CONFIG: &str = "/usr/share/pond-pm/pacman.conf";
@@ -55,11 +55,15 @@ pub fn download_updates() -> Result<()> {
         installed.lines().filter_map(|line| line.split_once(' ')).collect();
 
     let mut remaining = Vec::new();
+    let mut kernels = Vec::new();
     for line in pending.lines() {
         let fields: Vec<&str> = line.split(' ').collect();
         let [repository, name, version, file, location] = fields[..] else {
             continue;
         };
+        if repository == "pond" && name.starts_with("linux-pond") && !installed.contains_key("dkms") {
+            kernels.push(file);
+        }
         let update = Update { repository, name, version, file };
         if location.starts_with("file:") || Path::new(&update.rebuilt()).exists() {
             continue;
@@ -75,6 +79,9 @@ pub fn download_updates() -> Result<()> {
     let _ = fs::remove_dir_all(WORK);
     if !remaining.is_empty() {
         run(pacman().args(["--cachedir", PACKAGES, "-Swdd", "--noconfirm"]).args(remaining))?;
+    }
+    if let Err(error) = prepare_kernels(&kernels) {
+        eprintln!("preparing the kernels: {error:#}");
     }
     Ok(())
 }
@@ -200,7 +207,7 @@ fn pacman() -> Command {
     command
 }
 
-fn run(command: &mut Command) -> Result<String> {
+pub(crate) fn run(command: &mut Command) -> Result<String> {
     let program = command.get_program().to_string_lossy().into_owned();
     let output =
         command.stdin(Stdio::null()).output().with_context(|| format!("starting {program}"))?;

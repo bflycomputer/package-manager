@@ -4,6 +4,7 @@ mod delta;
 mod download;
 mod flatpak;
 mod install_status;
+mod kernels;
 mod nix;
 mod paru;
 mod search;
