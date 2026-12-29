@@ -1,6 +1,6 @@
 use std::{
     collections::HashSet,
-    fs,
+    env, fs,
     os::unix::fs::symlink,
     path::Path,
     process::{Command, Stdio},
@@ -16,7 +16,6 @@ const DATABASE: &str = "/var/cache/pond-pm/db";
 pub(super) const PACKAGES: &str = "/var/cache/pond-pm/pkg";
 pub(crate) const STAGED: &str = "/var/cache/pond-pm/staged";
 pub(super) const WORK: &str = "/var/cache/pond-pm/work";
-const DOWNLOAD_CONFIG: &str = "/usr/share/pond-pm/pacman/download.conf";
 
 pub fn sync() -> Result<()> {
     let packages = sync_packages();
@@ -100,8 +99,9 @@ fn clean(installed: &str, pending: &str) -> Result<()> {
 }
 
 pub(super) fn pacman() -> Command {
+    let config = env::var("PM_PACMAN_CONFIG").unwrap_or_else(|_| "/etc/pacman.conf".into());
     let mut command = Command::new("pacman");
-    command.args(["--config", DOWNLOAD_CONFIG, "--dbpath", DATABASE, "--logfile", "/dev/null"]);
+    command.args(["--config", &config, "--dbpath", DATABASE, "--logfile", "/dev/null"]);
     command
 }
 

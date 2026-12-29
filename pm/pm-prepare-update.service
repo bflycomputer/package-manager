@@ -7,6 +7,7 @@ Type=oneshot
 ExecCondition=/bin/sh -c '! find /var/cache/pond-pm -maxdepth 1 -name staged -mmin -1200 | grep -q .'
 ExecCondition=/usr/bin/nm-online -qx
 ExecCondition=/bin/sh -c '! busctl get-property org.freedesktop.NetworkManager /org/freedesktop/NetworkManager org.freedesktop.NetworkManager Metered | grep -q "u [13]"'
+Environment=PM_PACMAN_CONFIG=/usr/share/pond-pm/pacman/download.conf
 ExecStart=/usr/bin/pm -s
 CPUSchedulingPolicy=idle
 IOSchedulingClass=idle
