@@ -9,19 +9,35 @@ use anyhow::{anyhow, bail, Context, Result};
 
 use crate::managers::{nix, paru};
 
-pub fn updates_available() -> Result<bool> {
+pub fn updates_available() -> Result<&'static str> {
     let output = Command::new("checkupdates")
         .output()
         .context("running checkupdates")?;
     match output.status.code() {
-        Some(0) => Ok(String::from_utf8_lossy(&output.stdout).lines().count() > 3),
-        Some(2) => Ok(false),
+        Some(0) => {
+            let updates = String::from_utf8_lossy(&output.stdout);
+            Ok(if updates.lines().count() <= 3 {
+                "none"
+            } else if major_shell_update(&updates) {
+                "major"
+            } else {
+                "available"
+            })
+        }
+        Some(2) => Ok("none"),
         _ => bail!(
             "checkupdates failed ({}): {}",
             output.status,
             String::from_utf8_lossy(&output.stderr).trim()
         ),
     }
+}
+
+fn major_shell_update(updates: &str) -> bool {
+    updates
+        .lines()
+        .filter_map(|line| line.strip_prefix("pond-shell ")?.split_once(" -> "))
+        .any(|(old, new)| old.split('.').take(2).ne(new.split('.').take(2)))
 }
 
 pub fn update() -> Result<bool> {
