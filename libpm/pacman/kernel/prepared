@@ -6,4 +6,4 @@ kernel=$(pacman -Su --noconfirm --print --print-format %f | grep '^linux-pond') 
 ! echo "$kernel" | grep -qvxFf "$ready" || exit 1
 ! pacman -Qq dkms >/dev/null 2>&1 || exit 1
 ! grep -qE "$custom" /etc/mkinitcpio.d/linux-pond*.preset || exit 1
-[ -z "$(find /etc/mkinitcpio* /boot/initramfs-* -newer "$ready")" ]
+[ -z "$(find /etc/mkinitcpio* /etc/modprobe.d /etc/vconsole.conf /boot/initramfs-* -newer "$ready")" ]
