@@ -378,6 +378,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
     if args == ["-u"] || args == ["-su"] {
+        if args == ["-u"] {
+            println!("`pm -u` only upgrades the live system based on what is staged. To get the latest version, sync first with `pm -s` or `pm -su`.");
+        }
         if libpm::update()? {
             std::process::exit(2);
         }
