@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Install Flatpak App
+Comment=Review and install a downloaded .flatpakref file
+Exec=/usr/bin/pond-flatpakref %f
+Icon=system-software-install
+Terminal=false
+NoDisplay=true
+Categories=System;
+MimeType=application/vnd.flatpak.ref;
