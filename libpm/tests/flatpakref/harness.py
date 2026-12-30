@@ -198,12 +198,12 @@ class Result:
 
 class Proc:
     """A running `pm flatpakref install`, spoken to over the JSON-lines protocol."""
-    def __init__(self, c, path, *extra, digest=None, binary=None, env=None):
+    def __init__(self, c, path, *extra, digest=None, binary=None, env=None, pass_fds=()):
         self.c = c
         self.digest = digest or hashlib.sha256(open(path, "rb").read()).hexdigest()
         self.p = subprocess.Popen(
             [binary or PM, "flatpakref", "install", path, "--sha256", self.digest, *extra],
-            env={**c.env, **(env or {})}, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            env={**c.env, **(env or {})}, pass_fds=pass_fds, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=open(f"{c.d}/stderr.log", "a"), text=True)
         self.events, self.lines, self.ended = [], queue.Queue(), False
         threading.Thread(target=self.pump, daemon=True).start()

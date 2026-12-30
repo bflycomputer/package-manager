@@ -46,7 +46,10 @@ pub(super) fn install(path: &Path, sha256: &str, timeout: Duration) -> Result<Va
     let session = Rc::new(Session::start(reviewed.sha256.clone(), timeout));
     emit(json!({"event": "resolving"}));
     let name = remote_name(&reviewed)?;
-    let result = match attempt(&user, &reviewed, &name, &journal, &session) {
+    let downloads = super::cancel::wake_downloads_on_cancel(&session.cancel);
+    let result = attempt(&user, &reviewed, &name, &journal, &session);
+    drop(downloads);
+    let result = match result {
         Ok(()) => {
             let _ = fs::remove_file(&journal.0);
             Ok(done("installed"))

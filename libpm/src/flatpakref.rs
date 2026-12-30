@@ -1,5 +1,6 @@
 //! Per-user installation of a downloaded `.flatpakref`, behind `pm flatpakref`.
 //! The JSON-lines protocol is described in `libpm/flatpakref-protocol.md`.
+mod cancel;
 mod extra_data;
 mod file;
 mod install_flow;

@@ -70,6 +70,8 @@ except `cancel` must repeat that `sha256`.
 - A repository that publishes an additional signing key is refused (`untrusted_dependency`), because its remote
   no longer has exactly the reviewed key.
 - `cancel` works at any time. Anything already installed or updated remains.
+  On Linux, the installer also wakes stalled network transfers during cancellation. This is best effort
+  when /proc is unavailable. Cleanup still runs before the final result.
 - Closing standard input cancels until `confirm` is sent. After that the install finishes, even if nothing
   reads the output.
 - An unanswered question ends with `timeout` after 600 seconds, or `--confirm-timeout`.

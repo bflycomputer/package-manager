@@ -131,3 +131,22 @@ def cancel_after_update():
     c.check("cancelled mid-download", c.stalled and out.error == "cancelled")
     c.check("every remaining update was listed in the plan", changed <= planned_updates(out))
     kept_and_reported(c, before, out, [APPLOC])
+
+
+@case("1 cleanup")
+def cancel_stalled():
+    c = Case("cancel-stalled", "cancel must finish while the server is still stalled")
+    publish(f"{T}/www/app", APP, app_meta(RT), "right", payload=6 * 1024 * 1024, small=3)
+    summary(f"{T}/www/app", "right")
+    sent = []
+    with socket.create_server(("127.0.0.1", 0)) as listener, socket.create_connection(listener.getsockname()) as client:
+        peer, _ = listener.accept()
+        with peer:
+            peer.settimeout(2)
+            out = c.install(act="cancel", pass_fds=(client.fileno(),),
+                            on_middownload=lambda p: sent.append(time.monotonic()))
+            client.sendall(b"ok")
+            c.check("the caller's TCP connection survives", peer.recv(2) == b"ok")
+    elapsed = time.monotonic() - sent[0] if sent else float("inf")
+    c.check(f"cancelled within five seconds ({elapsed:.2f}s)", out.error == "cancelled" and elapsed < 5)
+    c.check("retry installs", c.install().installed)
