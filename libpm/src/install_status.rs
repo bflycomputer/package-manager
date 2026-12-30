@@ -27,6 +27,10 @@ impl InstallStatus {
         status
     }
 
+    pub(crate) fn rename(&mut self, name: String) {
+        self.name = name;
+    }
+
     pub(crate) fn progress(&self) -> impl Fn(f64) + 'static {
         let status = self.clone();
         move |value| {

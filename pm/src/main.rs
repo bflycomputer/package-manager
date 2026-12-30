@@ -370,6 +370,11 @@ fn sync() -> Result<(), Box<dyn Error>> {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
+    // Read as OS strings: a downloaded file's path need not be UTF-8.
+    let raw = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if raw.first().is_some_and(|arg| arg == "flatpakref") {
+        std::process::exit(libpm::flatpakref::cli(&raw[1..]));
+    }
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     if args == ["-s"] || args == ["-su"] {
         sync()?;

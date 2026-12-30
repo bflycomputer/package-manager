@@ -1,5 +1,6 @@
 //! Package management library.
 
+pub mod flatpakref;
 mod install_status;
 mod managers;
 mod search;
